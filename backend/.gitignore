@@ -1,0 +1,9 @@
+node_modules
+
+.env
+*.env
+frontend/.env
+backend/.env
+.env
+**/.env
+node_modules/
