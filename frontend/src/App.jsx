@@ -6,6 +6,7 @@ import ProjectBoard from './pages/ProjectBoard';
 import ProtectedRoute from './components/ProtectedRoute';
 import NotesPage from './pages/NotesPage';  // add import
 import VaultPage from './pages/VaultPage';
+import PlannerPage from './pages/PlannerPage';
 
 function App() {
   return (
@@ -31,6 +32,7 @@ function App() {
 
       <Route path="*" element={<Navigate to="/dashboard" replace />} />
       <Route path="/notes" element={<ProtectedRoute><NotesPage /></ProtectedRoute>} />
+      <Route path="/planner" element={<ProtectedRoute><PlannerPage /></ProtectedRoute>} />
       <Route path="/vault" element={<ProtectedRoute><VaultPage /></ProtectedRoute>} />
     </Routes>
   );

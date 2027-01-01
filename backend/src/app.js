@@ -8,6 +8,7 @@ const noteRoutes = require('./routes/noteRoutes');
 const app = express();
 const resourceRoutes = require('./routes/resourceRoutes');
 const aiRoutes = require('./routes/aiRoutes');
+const plannerRoutes = require('./routes/plannerRoutes');
 const connectDB = require('./config/db');
 
 const allowedOrigins = (process.env.CORS_ORIGIN || '')
@@ -52,6 +53,7 @@ app.use('/api/tasks', taskRoutes);
 app.use('/api/notes', noteRoutes);
 app.use('/api/resources', resourceRoutes);
 app.use('/api/ai', aiRoutes);
+app.use('/api/planner', plannerRoutes);
 
 app.get('/', (req, res) => {
   res.send('Flowspace API is running');

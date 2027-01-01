@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { useNavigate, useLocation } from 'react-router-dom';
 
 import { useAuth } from '../context/useAuth';
-import { LayoutDashboard, Plus, LogOut, ChevronDown, ChevronRight, FileText, Archive } from 'lucide-react';
+import { LayoutDashboard, Plus, LogOut, ChevronDown, ChevronRight, FileText, Archive, Sparkles } from 'lucide-react';
 
 function Sidebar({ workspaces, projects, selectedWorkspace, onSelectWorkspace, onCreateWorkspace, onCreateProject }) {
   const { user, logout } = useAuth();
@@ -36,6 +36,15 @@ function Sidebar({ workspaces, projects, selectedWorkspace, onSelectWorkspace, o
         >
           <LayoutDashboard size={16} />
           Dashboard
+        </button>
+
+        {/* Planner link */}
+        <button
+          onClick={() => navigate('/planner')}
+          className="w-full flex items-center gap-2.5 px-3 py-2 rounded-lg text-sm font-medium mb-1 transition-colors text-slate-400 hover:text-white hover:bg-slate-800"
+        >
+          <Sparkles size={16} />
+          Planner
         </button>
 
         {/* Notes link */}
