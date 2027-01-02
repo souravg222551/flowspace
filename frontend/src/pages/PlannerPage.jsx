@@ -114,15 +114,15 @@ export default function PlannerPage() {
 
   const handleExtract = () => run('extract', async () => {
     const res = await extractTasks(text, localToday());
-    setSuggestions(res.data.tasks.map((t) => ({ ...t, selected: !t.warning })));
+    setSuggestions(res.data.tasks.map((t) => ({ ...t, selected: !t.warning || Boolean(t.isMissedDate) })));
   });
 
   const handleConfirm = () => run('confirm', async () => {
     const res = await confirmTasks(text, suggestions.filter((t) => t.selected));
     setSuggestions(null);
     setText('');
-    setNotice({ text: `${plural(res.data.added, 'task')} added to your plan.` });
     await Promise.all([loadPlan(), refresh()]);
+    setNotice({ text: `${plural(res.data.added, 'task')} added to your plan.` });
   });
 
   const handleWork = (task, minutes) => run('work', async () => {
