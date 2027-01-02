@@ -4,7 +4,9 @@ const { parseExtraction, cleanTask } = require('../src/services/extraction');
 
 const today = '2027-01-01';
 const message = 'Capgemini test on 12 Jan, 10 am.\nRegister by  8 Jan.';
-const parse = (tasks) => parseExtraction(JSON.stringify({ tasks }), message, today);
+// Dates the AI missed are tested in dates.test.js
+const parse = (tasks) =>
+  parseExtraction(JSON.stringify({ tasks }), message, today).filter((t) => !t.isMissedDate);
 
 test('keeps a date that is supported by the message', () => {
   const [t] = parse([{ title: 'Register', dueDate: '2027-01-08', sourceQuote: 'register by 8 jan' }]);
@@ -37,7 +39,7 @@ test('removes impossible dates, bad values and empty titles', () => {
 });
 
 test('reads JSON inside a code block and rejects other replies', () => {
-  assert.equal(parseExtraction('```json\n{"tasks":[]}\n```', message, today).length, 0);
+  assert.equal(parseExtraction('```json\n{"tasks":[]}\n```', 'Hello', today).length, 0);
   assert.throws(() => parseExtraction('Sorry, no.', message, today));
   assert.throws(() => parseExtraction('{"items":[]}', message, today));
 });
