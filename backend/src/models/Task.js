@@ -35,6 +35,30 @@ const taskSchema = new mongoose.Schema(
         type: String,
       },
     ],
+    // Used by the planner
+    estimateMinutes: {
+      type: Number,
+      default: 30,
+      min: 5,
+    },
+    doneMinutes: {
+      type: Number,
+      default: 0, // work finished so far on a long task
+      min: 0,
+    },
+    isFixed: {
+      type: Boolean,
+      default: false, // true for events that happen on dueDate, such as a test
+    },
+    sourceQuote: {
+      type: String,
+      default: '',
+    },
+    sourceMessage: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'Message',
+      default: null,
+    },
     order: {
       type: Number,
       default: 0, // used to maintain drag-and-drop order within a column
