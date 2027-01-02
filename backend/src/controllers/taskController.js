@@ -13,7 +13,7 @@ const verifyProjectOwnership = async (projectId, userId) => {
 // POST /api/tasks
 const createTask = async (req, res) => {
   try {
-    const { title, description, project, status, priority, dueDate, tags } = req.body;
+    const { title, description, project, status, priority, dueDate, tags, estimateMinutes } = req.body;
     if (!title || !project) {
       return res.status(400).json({ message: 'Title and project are required' });
     }
@@ -32,6 +32,7 @@ const createTask = async (req, res) => {
       priority,
       dueDate,
       tags,
+      estimateMinutes,
       order: count,
     });
 
@@ -66,7 +67,7 @@ const updateTask = async (req, res) => {
     const owns = await verifyProjectOwnership(task.project, req.userId);
     if (!owns) return res.status(403).json({ message: 'Not authorized' });
 
-    const fields = ['title', 'description', 'status', 'priority', 'dueDate', 'tags', 'order'];
+    const fields = ['title', 'description', 'status', 'priority', 'dueDate', 'tags', 'order', 'estimateMinutes'];
     fields.forEach((field) => {
       if (req.body[field] !== undefined) task[field] = req.body[field];
     });

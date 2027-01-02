@@ -146,7 +146,9 @@ const deleteResource = async (req, res) => {
 
     // Delete from Cloudinary if it's a file
     if (resource.publicId) {
-      await cloudinary.uploader.destroy(resource.publicId, { resource_type: 'auto' });
+      // Cloudinary keeps PDFs with images, and needs the exact type to delete a file.
+      const resourceType = { image: 'image', pdf: 'image', video: 'video' }[resource.fileType] || 'raw';
+      await cloudinary.uploader.destroy(resource.publicId, { resource_type: resourceType });
     }
 
     await resource.deleteOne();

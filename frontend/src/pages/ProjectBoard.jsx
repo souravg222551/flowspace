@@ -1,532 +1,226 @@
-import { useState, useEffect } from 'react';
-import { useParams, useNavigate } from 'react-router-dom';
+import { useEffect, useState } from 'react';
+import { Link, useParams } from 'react-router-dom';
 import {
-  DndContext, DragOverlay, PointerSensor, useSensor, useSensors, closestCorners,
-  useDroppable,
+  closestCorners, DndContext, DragOverlay, KeyboardSensor, MouseSensor, TouchSensor, useDroppable, useSensor, useSensors,
 } from '@dnd-kit/core';
-import {
-  SortableContext, verticalListSortingStrategy, useSortable, arrayMove,
-} from '@dnd-kit/sortable';
+import { arrayMove, SortableContext, sortableKeyboardCoordinates, useSortable, verticalListSortingStrategy } from '@dnd-kit/sortable';
 import { CSS } from '@dnd-kit/utilities';
-import { Plus, ArrowLeft, X, Sparkles, Loader2 } from 'lucide-react';
-import { getTasks, createTask, updateTask, deleteTask } from '../api/tasks';
-import { getProject, getProjects } from '../api/projects';
+import { ArrowLeft, GripVertical, Loader2, Plus, Sparkles } from 'lucide-react';
+import Alert from '../components/Alert';
 import Modal from '../components/Modal';
-import Sidebar from '../components/Sidebar';
-import { getWorkspaces } from '../api/workspaces';
+import TaskForm from '../components/TaskForm';
 import { generateTaskBreakdown } from '../api/ai';
+import { getProject } from '../api/projects';
+import { createTask, deleteTask, getTasks, updateTask } from '../api/tasks';
+import { errorText, formatDate, formatMinutes, localToday } from '../utils/format';
+import { COLUMNS } from '../utils/status';
 
-const COLUMNS = [
-  { id: 'todo', label: 'To Do', color: 'bg-slate-500' },
-  { id: 'in-progress', label: 'In Progress', color: 'bg-indigo-500' },
-  { id: 'done', label: 'Done', color: 'bg-emerald-500' },
-];
+function TaskCard({ task, onOpen }) {
+  const { attributes, listeners, setNodeRef, setActivatorNodeRef, transform, transition, isDragging } = useSortable({ id: task._id });
+  const overdue = task.status !== 'done' && task.dueDate && task.dueDate.slice(0, 10) < localToday();
 
-const PRIORITY_STYLES = {
-  low: 'bg-slate-700 text-slate-300',
-  medium: 'bg-amber-900/50 text-amber-400',
-  high: 'bg-red-900/50 text-red-400',
-};
+  return (
+    <li ref={setNodeRef} style={{ transform: CSS.Transform.toString(transform), transition }} className={`panel flex ${isDragging ? 'opacity-40' : ''}`}>
+      <button ref={setActivatorNodeRef} {...attributes} {...listeners} aria-label={`Move ${task.title}`} className="flex w-9 shrink-0 cursor-grab touch-none items-center justify-center rounded-l-lg text-[#8b92ad] hover:bg-pen-soft hover:text-pen">
+        <GripVertical size={18} />
+      </button>
+      <button onClick={() => onOpen(task)} className="min-w-0 flex-1 rounded-r-lg py-3 pr-3 text-left hover:text-pen">
+        <span className={`block leading-snug font-semibold break-words ${task.status === 'done' ? 'text-muted line-through' : ''}`}>{task.title}</span>
+        {task.description && <span className="mt-1 line-clamp-2 text-sm text-muted">{task.description}</span>}
+        <span className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-muted">
+          {task.priority === 'high' && task.status !== 'done' && <mark className="font-semibold text-ink">High priority</mark>}
+          {task.dueDate && <span className={overdue ? 'font-semibold text-danger' : ''}>{overdue ? 'Was due' : task.isFixed ? 'On' : 'By'} {formatDate(task.dueDate)}</span>}
+          <span>{formatMinutes(task.estimateMinutes || 30)}</span>
+          {task.tags?.map((tag) => <span key={tag}>#{tag}</span>)}
+        </span>
+      </button>
+    </li>
+  );
+}
 
-function TaskCard({ task, onDelete, onClick }) {
-  const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({
-    id: task._id,
-  });
+function Column({ column, tasks, onAdd, onOpen }) {
+  const { setNodeRef, isOver } = useDroppable({ id: column.id });
+  return (
+    <section aria-label={column.label} ref={setNodeRef} className={`rounded-lg p-1 ${isOver ? 'bg-pen-soft' : ''}`}>
+      <div className="flex items-center gap-2 px-1">
+        <span className={`size-3 rounded-full ${column.bar}`} />
+        <h2 className="flex-1 text-lg font-bold">{column.label} <span className="font-normal text-muted">{tasks.length}</span></h2>
+        <button onClick={() => onAdd(column.id)} aria-label={`Add a task to ${column.label}`} className="btn-icon"><Plus size={20} /></button>
+      </div>
+      <SortableContext items={tasks.map((t) => t._id)} strategy={verticalListSortingStrategy}>
+        <ul className="mt-1 min-h-16 space-y-2">
+          {tasks.map((task) => <TaskCard key={task._id} task={task} onOpen={onOpen} />)}
+        </ul>
+      </SortableContext>
+    </section>
+  );
+}
 
-  const style = {
-    transform: CSS.Transform.toString(transform),
-    transition,
-    opacity: isDragging ? 0.4 : 1,
+function BreakdownForm({ onCreate }) {
+  const [goal, setGoal] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+
+  const submit = async (event) => {
+    event.preventDefault();
+    setBusy(true);
+    setError('');
+    try {
+      await onCreate(goal.trim());
+    } catch (err) {
+      setError(errorText(err));
+      setBusy(false);
+    }
   };
 
   return (
-    <div
-      ref={setNodeRef}
-      style={style}
-      {...attributes}
-      {...listeners}
-      onClick={() => onClick(task)}
-      className="bg-slate-800 border border-slate-700 hover:border-slate-500 rounded-xl p-3.5 cursor-grab active:cursor-grabbing group transition-all"
-    >
-      <div className="flex items-start justify-between gap-2">
-        <p className="text-white text-sm font-medium leading-snug">{task.title}</p>
-        <button
-          onClick={(e) => { e.stopPropagation(); onDelete(task._id); }}
-          className="opacity-0 group-hover:opacity-100 text-slate-600 hover:text-red-400 transition-all flex-shrink-0 mt-0.5"
-        >
-          <X size={14} />
-        </button>
-      </div>
-      {task.description && (
-        <p className="text-slate-500 text-xs mt-1.5 line-clamp-2">{task.description}</p>
-      )}
-      <div className="flex items-center gap-2 mt-3 flex-wrap">
-        <span className={`text-xs px-2 py-0.5 rounded-full font-medium ${PRIORITY_STYLES[task.priority]}`}>
-          {task.priority}
-        </span>
-        {task.dueDate && (
-          <span className="text-xs text-slate-500">
-            {new Date(task.dueDate).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}
-          </span>
-        )}
-        {task.tags?.map((tag) => (
-          <span key={tag} className="text-xs bg-slate-700 text-slate-400 px-2 py-0.5 rounded-full">
-            {tag}
-          </span>
-        ))}
-      </div>
-    </div>
+    <form onSubmit={submit} className="space-y-4">
+      <p className="text-muted">Describe a goal. AI adds 5 tasks for it to this project.</p>
+      <Alert>{error}</Alert>
+      <label className="block font-semibold">Your goal<textarea autoFocus required rows={3} maxLength={2000} value={goal} onChange={(e) => setGoal(e.target.value)} placeholder="Build a login page with email and Google sign-in" className="field" /></label>
+      <button disabled={busy || !goal.trim()} className="btn w-full">{busy ? <Loader2 size={18} className="animate-spin" /> : <Sparkles size={18} />}{busy ? 'Making tasks...' : 'Make 5 tasks'}</button>
+    </form>
   );
 }
 
-// Droppable column wrapper — this is the key fix for drag-drop
-function DroppableColumn({ id, children }) {
-  const { setNodeRef, isOver } = useDroppable({ id });
-  return (
-    <div
-      ref={setNodeRef}
-      className={`flex-1 min-h-32 rounded-xl transition-colors ${isOver ? 'bg-slate-800/50' : ''}`}
-    >
-      {children}
-    </div>
-  );
-}
-
-function Column({ column, tasks, onAddTask, onDeleteTask, onClickTask }) {
-  return (
-    <div className="flex flex-col w-72 flex-shrink-0">
-      <div className="flex items-center justify-between mb-3 px-1">
-        <div className="flex items-center gap-2">
-          <div className={`w-2 h-2 rounded-full ${column.color}`} />
-          <span className="text-white font-semibold text-sm">{column.label}</span>
-          <span className="text-slate-500 text-xs bg-slate-800 px-1.5 py-0.5 rounded-full">
-            {tasks.length}
-          </span>
-        </div>
-        <button onClick={() => onAddTask(column.id)} className="text-slate-500 hover:text-white transition-colors">
-          <Plus size={16} />
-        </button>
-      </div>
-
-      <DroppableColumn id={column.id}>
-        <div className="space-y-2.5">
-          <SortableContext items={tasks.map((t) => t._id)} strategy={verticalListSortingStrategy}>
-            {tasks.map((task) => (
-              <TaskCard
-                key={task._id}
-                task={task}
-                onDelete={onDeleteTask}
-                onClick={onClickTask}
-              />
-            ))}
-          </SortableContext>
-        </div>
-      </DroppableColumn>
-
-      <button
-        onClick={() => onAddTask(column.id)}
-        className="mt-3 w-full flex items-center gap-2 px-3 py-2 rounded-lg text-slate-500 hover:text-white hover:bg-slate-800 text-sm transition-colors"
-      >
-        <Plus size={14} />
-        Add task
-      </button>
-    </div>
-  );
-}
-
-function ProjectBoard() {
-  const { projectId } = useParams();
-  const navigate = useNavigate();
-
+function Board({ projectId }) {
   const [project, setProject] = useState(null);
   const [tasks, setTasks] = useState([]);
-  const [workspaces, setWorkspaces] = useState([]);
-  const [allProjects, setAllProjects] = useState([]);
-  const [selectedWorkspace, setSelectedWorkspace] = useState(null);
-  const [loading, setLoading] = useState(true);
-  const [activeTask, setActiveTask] = useState(null);
+  const [error, setError] = useState('');
+  const [dragging, setDragging] = useState(null);
+  const [openTask, setOpenTask] = useState(null);
+  const [showBreakdown, setShowBreakdown] = useState(false);
 
-  const [showTaskModal, setShowTaskModal] = useState(false);
-  const [taskModalStatus, setTaskModalStatus] = useState('todo');
-  const [taskForm, setTaskForm] = useState({ title: '', description: '', priority: 'medium', dueDate: '', tags: '' });
-  const [submitting, setSubmitting] = useState(false);
-
-  const [aiGoal, setAiGoal] = useState('');
-  const [aiLoading, setAiLoading] = useState(false);
-  const [showAiModal, setShowAiModal] = useState(false);
-  const [aiError, setAiError] = useState('');
-
-  const [selectedTask, setSelectedTask] = useState(null);
-
-  const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 5 } }));
+  const sensors = useSensors(
+    useSensor(MouseSensor, { activationConstraint: { distance: 5 } }),
+    useSensor(TouchSensor, { activationConstraint: { delay: 150, tolerance: 8 } }),
+    useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates })
+  );
 
   useEffect(() => {
-    Promise.all([
-      getProject(projectId),
-      getTasks(projectId),
-      getWorkspaces(),
-    ]).then(([projectRes, tasksRes, wsRes]) => {
-      setProject(projectRes.data);
-      setTasks(tasksRes.data);
-      setWorkspaces(wsRes.data);
-      if (wsRes.data.length > 0) {
-        setSelectedWorkspace(wsRes.data[0]);
-        getProjects(wsRes.data[0]._id).then((r) => setAllProjects(r.data));
-      }
-    }).catch(console.error)
-      .finally(() => setLoading(false));
+    Promise.all([getProject(projectId), getTasks(projectId)])
+      .then(([projectRes, tasksRes]) => {
+        setProject(projectRes.data);
+        setTasks(tasksRes.data);
+      })
+      .catch((err) => setError(errorText(err)));
   }, [projectId]);
 
-  const getColumnTasks = (status) =>
-    tasks.filter((t) => t.status === status).sort((a, b) => a.order - b.order);
+  const inColumn = (status) => tasks.filter((t) => t.status === status).sort((a, b) => a.order - b.order);
 
-  const handleDragStart = (event) => {
-    setActiveTask(tasks.find((t) => t._id === event.active.id));
-  };
+  const handleDragEnd = async ({ active, over }) => {
+    setDragging(null);
+    const task = tasks.find((t) => t._id === active.id);
+    if (!task || !over || active.id === over.id) return;
 
-  const handleDragEnd = async (event) => {
-    const { active, over } = event;
-    setActiveTask(null);
-    if (!over) return;
-
-    const draggedTask = tasks.find((t) => t._id === active.id);
-    if (!draggedTask) return;
-
-    // Check if dropped on a column directly or on another task
     const overTask = tasks.find((t) => t._id === over.id);
-    const newStatus = overTask ? overTask.status : over.id;
+    const status = overTask ? overTask.status : over.id;
+    const before = tasks;
 
-    // Validate the new status is a real column
-    const validStatuses = COLUMNS.map((c) => c.id);
-    if (!validStatuses.includes(newStatus)) return;
-
-    if (draggedTask.status !== newStatus) {
-      // Moving to different column
-      setTasks((prev) =>
-        prev.map((t) => t._id === draggedTask._id ? { ...t, status: newStatus } : t)
-      );
-      try {
-        await updateTask(draggedTask._id, { status: newStatus });
-      } catch (err) {
-        console.error('Failed to update task status:', err);
-        // Revert on failure
-        setTasks((prev) =>
-          prev.map((t) => t._id === draggedTask._id ? { ...t, status: draggedTask.status } : t)
-        );
-      }
-    } else if (overTask && active.id !== over.id) {
-      // Reordering within same column
-      const columnTasks = getColumnTasks(draggedTask.status);
-      const oldIndex = columnTasks.findIndex((t) => t._id === active.id);
-      const newIndex = columnTasks.findIndex((t) => t._id === over.id);
-      const reordered = arrayMove(columnTasks, oldIndex, newIndex);
-
-      setTasks((prev) => [
-        ...prev.filter((t) => t.status !== draggedTask.status),
-        ...reordered.map((t, i) => ({ ...t, order: i })),
-      ]);
-
-      try {
-        await Promise.all(reordered.map((t, i) => updateTask(t._id, { order: i })));
-      } catch (err) {
-        console.error('Failed to reorder tasks:', err);
-      }
+    // Put the task in its new place, then number that column again.
+    let column = inColumn(status);
+    if (status === task.status) {
+      if (!overTask) return;
+      column = arrayMove(column, column.findIndex((t) => t._id === task._id), column.findIndex((t) => t._id === over.id));
+    } else {
+      const place = overTask ? column.findIndex((t) => t._id === over.id) : column.length;
+      column = column.toSpliced(place, 0, { ...task, status });
     }
-  };
+    const numbered = column.map((t, order) => ({ ...t, order }));
+    const changed = numbered.filter((t) => {
+      const old = before.find((b) => b._id === t._id);
+      return old.order !== t.order || old.status !== t.status;
+    });
 
-  const handleAddTask = (status) => {
-    setTaskModalStatus(status);
-    setTaskForm({ title: '', description: '', priority: 'medium', dueDate: '', tags: '' });
-    setShowTaskModal(true);
-  };
-
-  const handleCreateTask = async () => {
-    if (!taskForm.title.trim()) return;
-    setSubmitting(true);
+    setError('');
+    setTasks((all) => all.map((t) => numbered.find((n) => n._id === t._id) || t));
     try {
-      const payload = {
-        title: taskForm.title.trim(),
-        description: taskForm.description.trim(),
-        project: projectId,
-        status: taskModalStatus,
-        priority: taskForm.priority,
-        dueDate: taskForm.dueDate || null,
-        tags: taskForm.tags ? taskForm.tags.split(',').map((t) => t.trim()).filter(Boolean) : [],
-      };
-      const res = await createTask(payload);
-      setTasks((prev) => [...prev, res.data]);
-      setShowTaskModal(false);
+      await Promise.all(changed.map((t) => updateTask(t._id, { status: t.status, order: t.order })));
     } catch (err) {
-      console.error('Task creation error:', err);
-    } finally {
-      setSubmitting(false);
+      setTasks(before);
+      setError(errorText(err));
     }
   };
 
-  const handleDeleteTask = async (taskId) => {
-    setTasks((prev) => prev.filter((t) => t._id !== taskId));
-    try {
-      await deleteTask(taskId);
-    } catch (err) {
-      console.error(err);
+  const saveTask = async (values) => {
+    if (openTask._id) {
+      const res = await updateTask(openTask._id, values);
+      setTasks((all) => all.map((t) => (t._id === res.data._id ? res.data : t)));
+    } else {
+      const res = await createTask({ ...values, project: projectId });
+      setTasks((all) => [...all, res.data]);
     }
+    setOpenTask(null);
   };
 
-  const handleAiBreakdown = async () => {
-    if (!aiGoal.trim()) return;
-    setAiLoading(true);
-    setAiError('');
-    try {
-      const response = await generateTaskBreakdown(aiGoal.trim());
-      const generatedTasks = response.data.tasks;
-      const created = await Promise.all(
-        generatedTasks.map((task, index) =>
-          createTask({
-            title: task.title,
-            description: task.description || '',
-            project: projectId,
-            status: 'todo',
-            priority: ['low', 'medium', 'high'].includes(task.priority) ? task.priority : 'medium',
-            order: tasks.length + index,
-          })
-        )
-      );
-
-      setTasks((previous) => [...previous, ...created.map((result) => result.data)]);
-      setShowAiModal(false);
-      setAiGoal('');
-    } catch (error) {
-      console.error('AI breakdown failed:', error);
-      setAiError(error.response?.data?.message || error.message || 'Failed to generate tasks. Please try again.');
-    } finally {
-      setAiLoading(false);
-    }
+  const removeTask = async () => {
+    await deleteTask(openTask._id);
+    setTasks((all) => all.filter((t) => t._id !== openTask._id));
+    setOpenTask(null);
   };
 
-  if (loading) {
-    return (
-      <div className="min-h-screen bg-slate-950 flex items-center justify-center text-white">
-        Loading...
-      </div>
-    );
-  }
+  const breakDown = async (goal) => {
+    const { data } = await generateTaskBreakdown(goal);
+    // One at a time, so the tasks keep their order on the board.
+    for (const task of data.tasks) {
+      const res = await createTask({ ...task, project: projectId, status: 'todo' });
+      setTasks((all) => [...all, res.data]);
+    }
+    setShowBreakdown(false);
+  };
 
   return (
-    <div className="min-h-screen bg-slate-950 text-white flex">
-      <Sidebar
-        workspaces={workspaces}
-        projects={allProjects}
-        selectedWorkspace={selectedWorkspace}
-        onSelectWorkspace={(ws) => { setSelectedWorkspace(ws); navigate('/dashboard'); }}
-        onCreateWorkspace={() => navigate('/dashboard')}
-        onCreateProject={() => navigate('/dashboard')}
-      />
-
-      <div className="ml-64 flex-1 flex flex-col min-h-screen">
-        <div className="px-8 py-5 border-b border-slate-800 flex items-center justify-between">
-          <div className="flex items-center gap-4">
-            <button onClick={() => navigate('/dashboard')} className="text-slate-400 hover:text-white transition-colors">
-              <ArrowLeft size={20} />
-            </button>
-            <div className="flex items-center gap-3">
-              <div
-                className="w-8 h-8 rounded-lg flex items-center justify-center"
-                style={{ backgroundColor: (project?.color || '#6366f1') + '30' }}
-              >
-                <div className="w-3 h-3 rounded-full" style={{ backgroundColor: project?.color || '#6366f1' }} />
-              </div>
-              <h1 className="text-xl font-bold text-white">{project?.name}</h1>
-            </div>
+    <>
+      <title>{`${project?.name || 'Project'} | FlowSpace`}</title>
+      <Link to="/projects" className="-ml-2 inline-flex items-center gap-2 rounded-md px-2 py-2 font-semibold text-pen"><ArrowLeft size={18} /> Projects</Link>
+      {project && (
+        <div className="mt-1 flex flex-wrap items-center justify-between gap-3">
+          <h1 className="flex min-w-0 items-center gap-3 text-3xl font-bold">
+            <span className="size-4 shrink-0 rounded-full" style={{ backgroundColor: project.color }} />
+            <span className="min-w-0 break-words">{project.name}</span>
+          </h1>
+          <div className="flex flex-wrap gap-3">
+            <button onClick={() => setShowBreakdown(true)} className="btn-plain"><Sparkles size={18} /> Break down a goal</button>
+            <button onClick={() => setOpenTask({ status: 'todo' })} className="btn"><Plus size={18} /> Add task</button>
           </div>
-
-          <button
-            onClick={() => setShowAiModal(true)}
-            className="flex items-center gap-2 bg-gradient-to-r from-indigo-600 to-purple-600 hover:from-indigo-500 hover:to-purple-500 text-white text-sm font-medium px-4 py-2 rounded-lg transition-all shadow-lg shadow-indigo-500/20"
-          >
-            <Sparkles size={15} />
-            AI Breakdown
-          </button>
         </div>
+      )}
+      {error && <div className="mt-4"><Alert>{error}</Alert></div>}
+      {!project && !error && <p className="mt-4 text-muted">Loading...</p>}
 
-        <div className="flex-1 overflow-x-auto px-8 py-6">
-          <DndContext
-            sensors={sensors}
-            collisionDetection={closestCorners}
-            onDragStart={handleDragStart}
-            onDragEnd={handleDragEnd}
-          >
-            <div className="flex gap-5 min-w-max">
-              {COLUMNS.map((column) => (
-                <Column
-                  key={column.id}
-                  column={column}
-                  tasks={getColumnTasks(column.id)}
-                  onAddTask={handleAddTask}
-                  onDeleteTask={handleDeleteTask}
-                  onClickTask={setSelectedTask}
-                />
-              ))}
-            </div>
-
-            <DragOverlay>
-              {activeTask && (
-                <div className="bg-slate-800 border border-indigo-500 rounded-xl p-3.5 shadow-2xl shadow-indigo-500/20 w-72 opacity-95">
-                  <p className="text-white text-sm font-medium">{activeTask.title}</p>
-                </div>
-              )}
-            </DragOverlay>
-          </DndContext>
-        </div>
-      </div>
-
-      {showTaskModal && (
-        <Modal title="Add Task" onClose={() => setShowTaskModal(false)}>
-          <div className="space-y-4">
-            <div>
-              <label className="block text-sm font-medium text-slate-300 mb-1.5">Title</label>
-              <input
-                autoFocus
-                type="text"
-                value={taskForm.title}
-                onChange={(e) => setTaskForm({ ...taskForm, title: e.target.value })}
-                onKeyDown={(e) => e.key === 'Enter' && handleCreateTask()}
-                placeholder="What needs to be done?"
-                className="w-full bg-slate-800 border border-slate-700 rounded-lg px-4 py-2.5 text-white placeholder-slate-500 focus:outline-none focus:ring-2 focus:ring-indigo-500"
-              />
-            </div>
-            <div>
-              <label className="block text-sm font-medium text-slate-300 mb-1.5">Description</label>
-              <textarea
-                value={taskForm.description}
-                onChange={(e) => setTaskForm({ ...taskForm, description: e.target.value })}
-                placeholder="Optional details..."
-                rows={2}
-                className="w-full bg-slate-800 border border-slate-700 rounded-lg px-4 py-2.5 text-white placeholder-slate-500 focus:outline-none focus:ring-2 focus:ring-indigo-500 resize-none"
-              />
-            </div>
-            <div className="grid grid-cols-2 gap-3">
-              <div>
-                <label className="block text-sm font-medium text-slate-300 mb-1.5">Priority</label>
-                <select
-                  value={taskForm.priority}
-                  onChange={(e) => setTaskForm({ ...taskForm, priority: e.target.value })}
-                  className="w-full bg-slate-800 border border-slate-700 rounded-lg px-3 py-2.5 text-white focus:outline-none focus:ring-2 focus:ring-indigo-500"
-                >
-                  <option value="low">Low</option>
-                  <option value="medium">Medium</option>
-                  <option value="high">High</option>
-                </select>
-              </div>
-              <div>
-                <label className="block text-sm font-medium text-slate-300 mb-1.5">Due Date</label>
-                <input
-                  type="date"
-                  value={taskForm.dueDate}
-                  onChange={(e) => setTaskForm({ ...taskForm, dueDate: e.target.value })}
-                  className="w-full bg-slate-800 border border-slate-700 rounded-lg px-3 py-2.5 text-white focus:outline-none focus:ring-2 focus:ring-indigo-500"
-                />
-              </div>
-            </div>
-            <div>
-              <label className="block text-sm font-medium text-slate-300 mb-1.5">
-                Tags <span className="text-slate-500 font-normal">(comma separated)</span>
-              </label>
-              <input
-                type="text"
-                value={taskForm.tags}
-                onChange={(e) => setTaskForm({ ...taskForm, tags: e.target.value })}
-                placeholder="e.g. frontend, bug, urgent"
-                className="w-full bg-slate-800 border border-slate-700 rounded-lg px-4 py-2.5 text-white placeholder-slate-500 focus:outline-none focus:ring-2 focus:ring-indigo-500"
-              />
-            </div>
-            <button
-              onClick={handleCreateTask}
-              disabled={submitting || !taskForm.title.trim()}
-              className="w-full bg-indigo-600 hover:bg-indigo-500 disabled:bg-indigo-900 disabled:cursor-not-allowed text-white font-medium rounded-lg py-2.5 transition-colors"
-            >
-              {submitting ? 'Adding...' : 'Add Task'}
-            </button>
+      {project && (
+        <DndContext
+          sensors={sensors}
+          collisionDetection={closestCorners}
+          onDragStart={({ active }) => setDragging(tasks.find((t) => t._id === active.id))}
+          onDragCancel={() => setDragging(null)}
+          onDragEnd={handleDragEnd}
+        >
+          <div className="mt-6 grid grid-cols-[minmax(0,1fr)] items-start gap-6 md:grid-cols-3 md:gap-4">
+            {COLUMNS.map((column) => (
+              <Column key={column.id} column={column} tasks={inColumn(column.id)} onAdd={(status) => setOpenTask({ status })} onOpen={setOpenTask} />
+            ))}
           </div>
-        </Modal>
+          <DragOverlay>{dragging && <div className="panel border-pen py-3 pr-3 pl-9 font-semibold shadow-lg">{dragging.title}</div>}</DragOverlay>
+        </DndContext>
       )}
 
-      {showAiModal && (
-        <Modal title="✨ AI Task Breakdown" onClose={() => { setShowAiModal(false); setAiError(''); }}>
-          <div className="space-y-4">
-            <p className="text-slate-400 text-sm">
-              Describe your goal and AI will break it into 5 actionable tasks on your board.
-            </p>
-            {aiError && (
-              <div className="bg-red-500/10 border border-red-500/30 text-red-400 text-sm rounded-lg px-4 py-3">
-                {aiError}
-              </div>
-            )}
-            <div>
-              <label className="block text-sm font-medium text-slate-300 mb-1.5">Your goal</label>
-              <textarea
-                autoFocus
-                value={aiGoal}
-                onChange={(e) => setAiGoal(e.target.value)}
-                placeholder="e.g. Build a user authentication system with email and Google OAuth"
-                rows={3}
-                className="w-full bg-slate-800 border border-slate-700 rounded-lg px-4 py-2.5 text-white placeholder-slate-500 focus:outline-none focus:ring-2 focus:ring-indigo-500 resize-none"
-              />
-            </div>
-            <button
-              onClick={handleAiBreakdown}
-              disabled={aiLoading || !aiGoal.trim()}
-              className="w-full bg-gradient-to-r from-indigo-600 to-purple-600 hover:from-indigo-500 hover:to-purple-500 disabled:opacity-50 disabled:cursor-not-allowed text-white font-medium rounded-lg py-2.5 transition-all flex items-center justify-center gap-2"
-            >
-              {aiLoading ? (
-                <>
-                  <Loader2 size={16} className="animate-spin" />
-                  Generating tasks...
-                </>
-              ) : (
-                <>
-                  <Sparkles size={16} />
-                  Generate Tasks
-                </>
-              )}
-            </button>
-          </div>
+      {openTask && (
+        <Modal title={openTask._id ? 'Edit task' : 'Add task'} onClose={() => setOpenTask(null)}>
+          <TaskForm task={openTask} onSave={saveTask} onDelete={removeTask} />
         </Modal>
       )}
-
-      {selectedTask && (
-        <Modal title="Task Details" onClose={() => setSelectedTask(null)}>
-          <div className="space-y-3">
-            <h3 className="text-white font-semibold text-lg">{selectedTask.title}</h3>
-            {selectedTask.description && (
-              <p className="text-slate-400 text-sm">{selectedTask.description}</p>
-            )}
-            <div className="flex gap-2 flex-wrap pt-1">
-              <span className={`text-xs px-2 py-1 rounded-full font-medium ${PRIORITY_STYLES[selectedTask.priority]}`}>
-                {selectedTask.priority} priority
-              </span>
-              <span className="text-xs px-2 py-1 rounded-full bg-slate-700 text-slate-300">
-                {COLUMNS.find((c) => c.id === selectedTask.status)?.label}
-              </span>
-              {selectedTask.dueDate && (
-                <span className="text-xs px-2 py-1 rounded-full bg-slate-700 text-slate-300">
-                  Due {new Date(selectedTask.dueDate).toLocaleDateString()}
-                </span>
-              )}
-            </div>
-            {selectedTask.tags?.length > 0 && (
-              <div className="flex gap-1.5 flex-wrap">
-                {selectedTask.tags.map((tag) => (
-                  <span key={tag} className="text-xs bg-indigo-900/50 text-indigo-400 px-2 py-0.5 rounded-full">
-                    #{tag}
-                  </span>
-                ))}
-              </div>
-            )}
-          </div>
+      {showBreakdown && (
+        <Modal title="Break down a goal" onClose={() => setShowBreakdown(false)}>
+          <BreakdownForm onCreate={breakDown} />
         </Modal>
       )}
-    </div>
+    </>
   );
 }
 
-export default ProjectBoard;
+// The key starts a fresh board when people move from one project to another.
+export default function ProjectBoard() {
+  const { projectId } = useParams();
+  return <Board key={projectId} projectId={projectId} />;
+}

@@ -1,26 +1,19 @@
-import { createContext,  useState, useEffect } from 'react';
+import { useEffect, useState } from 'react';
+import { AuthContext } from './useAuth';
 import { loginUser, registerUser, getCurrentUser } from '../api/auth';
-
-export const AuthContext = createContext();
 
 export function AuthProvider({ children }) {
   const [user, setUser] = useState(null);
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(() => Boolean(localStorage.getItem('token')));
 
   // On app load, check if we have a saved token and fetch the user
- useEffect(() => {
-  const token = localStorage.getItem('token');
-
-  if (!token) {
-    setLoading(false);
-    return;
-  }
-
-  getCurrentUser()
-    .then((res) => setUser(res.data))
-    .catch(() => localStorage.removeItem('token'))
-    .finally(() => setLoading(false));
-}, []);
+  useEffect(() => {
+    if (!localStorage.getItem('token')) return;
+    getCurrentUser()
+      .then((res) => setUser(res.data))
+      .catch(console.error) // an expired login is handled in api/axios.js
+      .finally(() => setLoading(false));
+  }, []);
 
   const login = async (email, password) => {
     const res = await loginUser({ email, password });

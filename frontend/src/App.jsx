@@ -1,41 +1,30 @@
-import { Routes, Route, Navigate } from 'react-router-dom';
-import Login from './pages/Login';
-import Register from './pages/Register';
-import Dashboard from './pages/Dashboard';
-import ProjectBoard from './pages/ProjectBoard';
+import { lazy } from 'react';
+import { Navigate, Route, Routes } from 'react-router-dom';
+import AppLayout from './components/AppLayout';
 import ProtectedRoute from './components/ProtectedRoute';
-import NotesPage from './pages/NotesPage';  // add import
-import VaultPage from './pages/VaultPage';
+import Login from './pages/Login';
 import PlannerPage from './pages/PlannerPage';
+import Register from './pages/Register';
 
-function App() {
+// Loaded only when opened, so the planner starts fast on a phone.
+const ProjectsPage = lazy(() => import('./pages/ProjectsPage'));
+const ProjectBoard = lazy(() => import('./pages/ProjectBoard'));
+const NotesPage = lazy(() => import('./pages/NotesPage'));
+const VaultPage = lazy(() => import('./pages/VaultPage'));
+
+export default function App() {
   return (
     <Routes>
       <Route path="/login" element={<Login />} />
       <Route path="/register" element={<Register />} />
-      <Route
-        path="/dashboard"
-        element={
-          <ProtectedRoute>
-            <Dashboard />
-          </ProtectedRoute>
-        }
-      />
-      <Route
-        path="/project/:projectId"
-        element={
-          <ProtectedRoute>
-            <ProjectBoard />
-          </ProtectedRoute>
-        }
-      />
-
-      <Route path="*" element={<Navigate to="/dashboard" replace />} />
-      <Route path="/notes" element={<ProtectedRoute><NotesPage /></ProtectedRoute>} />
-      <Route path="/planner" element={<ProtectedRoute><PlannerPage /></ProtectedRoute>} />
-      <Route path="/vault" element={<ProtectedRoute><VaultPage /></ProtectedRoute>} />
+      <Route element={<ProtectedRoute><AppLayout /></ProtectedRoute>}>
+        <Route path="/planner" element={<PlannerPage />} />
+        <Route path="/projects" element={<ProjectsPage />} />
+        <Route path="/project/:projectId" element={<ProjectBoard />} />
+        <Route path="/notes" element={<NotesPage />} />
+        <Route path="/vault" element={<VaultPage />} />
+      </Route>
+      <Route path="*" element={<Navigate to="/planner" replace />} />
     </Routes>
   );
 }
-
-export default App;

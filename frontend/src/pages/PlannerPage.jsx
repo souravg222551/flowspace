@@ -1,68 +1,42 @@
 import { useCallback, useEffect, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
-import {
-  AlertTriangle, CalendarClock, Check, LayoutDashboard, Loader2, LogOut, Quote, Sparkles, X,
-} from 'lucide-react';
+import { AlertTriangle, ArrowLeft, CalendarClock, Check, Loader2, Sparkles } from 'lucide-react';
+import Alert from '../components/Alert';
+import DayBar from '../components/DayBar';
+import MarkedText from '../components/MarkedText';
 import { confirmTasks, extractTasks, getPlan, logWork, updatePlannerSettings } from '../api/planner';
 import { updateTask } from '../api/tasks';
-import { useAuth } from '../context/useAuth';
+import { useWorkspace } from '../context/useWorkspace';
+import { errorText, formatDate, formatMinutes, localToday, plural } from '../utils/format';
 import { takeSharedText } from '../utils/sharedText';
 
-// The user's own calendar date, not the UTC date.
-const localToday = () => {
-  const d = new Date();
-  const pad = (n) => String(n).padStart(2, '0');
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
-};
-
-const formatDate = (date) =>
-  new Date(`${date}T00:00:00`).toLocaleDateString(undefined, {
-    weekday: 'short', day: 'numeric', month: 'short',
-  });
-
-const formatMinutes = (minutes) => {
-  const h = Math.floor(minutes / 60);
-  const m = minutes % 60;
-  return [h && `${h}h`, m && `${m}m`].filter(Boolean).join(' ') || '0m';
-};
-
-const errorText = (err) => err.response?.data?.message || 'Cannot reach the server. Please try again.';
-
 const DAILY_OPTIONS = [30, 60, 90, 120, 180, 240, 360, 480];
-const inputClass =
-  'bg-slate-800 border border-slate-700 rounded-lg px-3 py-2 text-sm text-white focus:outline-none focus:ring-2 focus:ring-indigo-500';
 
 function Suggestion({ task, onChange, index }) {
   const set = (field) => (e) => onChange({ ...task, [field]: e.target.value });
   return (
-    <li className={`rounded-xl border p-4 ${task.selected ? 'border-indigo-500/60 bg-slate-900' : 'border-slate-800 opacity-60'}`}>
+    <li className={`panel p-4 ${task.selected ? 'border-pen' : ''}`}>
       <div className="flex items-start gap-3">
         <input
           type="checkbox"
           checked={task.selected}
           onChange={(e) => onChange({ ...task, selected: e.target.checked })}
           aria-label={`Add ${task.title}`}
-          className="mt-3 h-4 w-4 accent-indigo-500"
+          className="mt-4 size-5 accent-pen"
         />
         <div className="min-w-0 flex-1 space-y-3">
-          <input value={task.title} onChange={set('title')} aria-label={`Title of task ${index + 1}`} className={`${inputClass} w-full font-medium`} />
-          {task.description && <p className="text-sm text-slate-400">{task.description}</p>}
+          <input value={task.title} onChange={set('title')} aria-label={`Title of task ${index + 1}`} className="field font-semibold" />
+          {task.description && <p className="text-muted">{task.description}</p>}
           <div className="flex flex-wrap gap-3">
-            <label className="text-xs text-slate-400">
+            <label className="text-sm font-semibold">
               {task.isFixed ? 'Happens on' : 'Finish by'}
-              <input type="date" value={task.dueDate || ''} onChange={(e) => onChange({ ...task, dueDate: e.target.value, warning: '' })} className={`${inputClass} mt-1 block scheme-dark`} />
+              <input type="date" value={task.dueDate || ''} onChange={(e) => onChange({ ...task, dueDate: e.target.value, warning: '' })} className="field" />
             </label>
-            <label className="text-xs text-slate-400">
+            <label className="text-sm font-semibold">
               Minutes needed
-              <input type="number" min="5" max="2400" step="5" value={task.estimateMinutes} onChange={set('estimateMinutes')} className={`${inputClass} mt-1 block w-28`} />
+              <input type="number" min="5" max="2400" step="5" value={task.estimateMinutes} onChange={set('estimateMinutes')} className="field w-28" />
             </label>
           </div>
-          {task.warning && (
-            <p className="flex items-center gap-1.5 text-sm text-amber-400"><AlertTriangle size={14} className="shrink-0" /> {task.warning}</p>
-          )}
-          {task.sourceQuote && (
-            <p className="flex items-start gap-1.5 text-xs text-slate-500"><Quote size={12} className="mt-0.5 shrink-0" /> {task.sourceQuote}</p>
-          )}
+          {task.warning && <p className="flex items-start gap-2 font-semibold text-danger"><AlertTriangle size={18} className="mt-0.5 shrink-0" /> {task.warning}</p>}
         </div>
       </div>
     </li>
@@ -72,24 +46,28 @@ function Suggestion({ task, onChange, index }) {
 function PlanItem({ item, task, onDone }) {
   const partial = item.minutes < task.estimateMinutes;
   return (
-    <li className="flex items-start gap-3 rounded-xl border border-slate-800 bg-slate-900 p-4">
+    <li className="flex items-start gap-3 py-4">
       <button
         onClick={() => onDone(task, item.minutes)}
         aria-label={partial ? `Finish today's part of ${task.title}` : `Mark ${task.title} as done`}
-        className="group mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-full border-2 border-slate-600 hover:border-emerald-400"
+        className="group flex size-8 shrink-0 items-center justify-center rounded-md border-2 border-[#8b92ad] bg-white hover:border-ok hover:bg-ok"
       >
-        <Check size={14} className="text-transparent group-hover:text-emerald-400" />
+        <Check size={18} strokeWidth={3} className="text-transparent group-hover:text-white" />
       </button>
       <div className="min-w-0 flex-1">
-        <p className="font-medium break-words text-white">{task.title}</p>
-        {task.description && <p className="mt-0.5 text-sm break-words text-slate-400">{task.description}</p>}
-        <p className="mt-1.5 text-xs text-slate-500">
-          {formatMinutes(item.minutes)}{partial && ` of ${formatMinutes(task.estimateMinutes)} left`}
-          {task.dueDate && ` · ${item.isFixed ? 'on' : 'by'} ${formatDate(task.dueDate)}`}
-          {` · ${task.project.name}`}
+        <p className="text-lg leading-snug font-semibold break-words">{task.title}</p>
+        {task.description && <p className="mt-0.5 break-words text-muted">{task.description}</p>}
+        <p className="mt-1 text-sm text-muted">
+          {[
+            task.dueDate && `${item.isFixed ? 'On' : 'By'} ${formatDate(task.dueDate)}`,
+            partial && `${formatMinutes(task.estimateMinutes)} left in total`,
+            `in ${task.project.name}`,
+          ].filter(Boolean).join(', ')}
         </p>
       </div>
-      {item.isFixed && <CalendarClock size={16} className="mt-1 shrink-0 text-indigo-400" aria-label="Event" />}
+      <span className="flex shrink-0 items-center gap-1.5 font-semibold tabular-nums">
+        {item.isFixed && <CalendarClock size={18} aria-label="Event" />}{formatMinutes(item.minutes)}
+      </span>
     </li>
   );
 }
@@ -101,8 +79,7 @@ export default function PlannerPage() {
   const [busy, setBusy] = useState('');
   const [error, setError] = useState('');
   const [notice, setNotice] = useState(null);
-  const { logout } = useAuth();
-  const navigate = useNavigate();
+  const { refresh } = useWorkspace();
 
   const loadPlan = useCallback(
     () => getPlan(localToday()).then((res) => setPlan(res.data)).catch((err) => setError(errorText(err))),
@@ -111,7 +88,11 @@ export default function PlannerPage() {
 
   useEffect(() => {
     loadPlan();
-    takeSharedText().then((shared) => shared && setText(shared));
+    takeSharedText().then((shared) => {
+      if (!shared) return;
+      setText(shared);
+      document.getElementById('message')?.scrollIntoView({ block: 'center' });
+    });
     // Build a new plan when the user comes back, for example the next morning.
     const onVisible = () => document.visibilityState === 'visible' && loadPlan();
     document.addEventListener('visibilitychange', onVisible);
@@ -140,8 +121,8 @@ export default function PlannerPage() {
     const res = await confirmTasks(text, suggestions.filter((t) => t.selected));
     setSuggestions(null);
     setText('');
-    setNotice({ text: `${res.data.added} ${res.data.added === 1 ? 'task' : 'tasks'} added to your plan.` });
-    await loadPlan();
+    setNotice({ text: `${plural(res.data.added, 'task')} added to your plan.` });
+    await Promise.all([loadPlan(), refresh()]);
   });
 
   const handleWork = (task, minutes) => run('work', async () => {
@@ -166,42 +147,102 @@ export default function PlannerPage() {
   });
 
   const taskById = new Map((plan?.tasks || []).map((t) => [t.id, t]));
+  const titleOf = (id) => taskById.get(id).title;
   const today = plan?.days.find((d) => d.date === plan.today);
   const upcoming = plan?.days.filter((d) => d.date > plan.today).slice(0, 7) || [];
-  const selectedCount = suggestions?.filter((t) => t.selected && t.title.trim()).length || 0;
-  const dailyOptions = plan
-    ? [...new Set([...DAILY_OPTIONS, plan.dailyMinutes])].sort((a, b) => a - b)
-    : [];
+  const selected = suggestions?.filter((t) => t.selected && t.title.trim()) || [];
+  const problems = plan ? plan.late.length + plan.missed.length : 0;
+  const dailyOptions = plan ? [...new Set([...DAILY_OPTIONS, plan.dailyMinutes])].sort((a, b) => a - b) : [];
+
+  if (suggestions !== null) {
+    return (
+      <>
+        <title>Check tasks | FlowSpace</title>
+        <button onClick={() => setSuggestions(null)} className="-ml-2 inline-flex items-center gap-2 rounded-md px-2 py-2 font-semibold text-pen"><ArrowLeft size={18} /> Back to the message</button>
+        <h1 className="mt-2 text-3xl font-bold">{suggestions.length ? 'Check before adding' : 'No tasks found in this message'}</h1>
+        {error && <div className="mt-4"><Alert>{error}</Alert></div>}
+        <div className="mt-6 grid grid-cols-[minmax(0,1fr)] items-start gap-6 lg:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]">
+          <section aria-label="Your message" className="panel p-5 lg:sticky lg:top-8">
+            <p className="max-h-72 overflow-y-auto leading-relaxed break-words whitespace-pre-wrap lg:max-h-[60vh]"><MarkedText text={text} quotes={suggestions.map((t) => t.sourceQuote || '')} /></p>
+            {suggestions.some((t) => t.sourceQuote) && <p className="mt-4 border-t border-line pt-3 text-sm text-muted">The marked words are where each task came from.</p>}
+          </section>
+          {suggestions.length > 0 && (
+            <section aria-label="Tasks found">
+              <ul className="space-y-3">
+                {suggestions.map((task, i) => (
+                  <Suggestion key={i} index={i} task={task} onChange={(next) => setSuggestions((all) => all.map((t, j) => (j === i ? next : t)))} />
+                ))}
+              </ul>
+              <button onClick={handleConfirm} disabled={selected.length === 0 || busy === 'confirm'} className="btn mt-4 w-full sm:w-auto">
+                Add {plural(selected.length, 'task')}
+              </button>
+            </section>
+          )}
+        </div>
+      </>
+    );
+  }
 
   return (
-    <div className="min-h-screen bg-slate-950 text-white">
-      <header className="sticky top-0 z-10 border-b border-slate-800 bg-slate-950">
-        <div className="mx-auto flex max-w-3xl items-center justify-between px-4 py-3">
-          <h1 className="text-lg font-bold">Flowspace</h1>
-          <nav className="flex gap-1">
-            <button onClick={() => navigate('/dashboard')} className="flex items-center gap-2 rounded-lg px-3 py-2 text-sm text-slate-400 hover:bg-slate-800 hover:text-white">
-              <LayoutDashboard size={16} /> Dashboard
-            </button>
-            <button onClick={() => { logout(); navigate('/login'); }} aria-label="Sign out" className="rounded-lg px-3 py-2 text-slate-400 hover:bg-slate-800 hover:text-white">
-              <LogOut size={16} />
-            </button>
-          </nav>
+    <>
+      <title>Plan | FlowSpace</title>
+      <div className="grid grid-cols-[minmax(0,1fr)] items-start gap-8 lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
+        <div className="space-y-8">
+          {error && <Alert>{error}</Alert>}
+          {notice && (
+            <p role="status" className="flex items-center justify-between gap-3 rounded-md border-l-4 border-ok bg-[#e3f3ea] px-4 py-3 font-semibold text-ok">
+              <span>{notice.text}</span>
+              {notice.undo && <button onClick={notice.undo} className="underline">Undo</button>}
+            </p>
+          )}
+
+          {plan ? (
+            <section>
+              <div className="flex flex-wrap items-end justify-between gap-3">
+                <h1 className="text-3xl font-bold">Today <span className="text-xl font-normal text-muted">{formatDate(plan.today)}</span></h1>
+                <label className="flex items-center gap-2 text-muted">
+                  Free time a day
+                  <select value={plan.dailyMinutes} onChange={(e) => handleDaily(Number(e.target.value))} className="rounded-md border border-[#8b92ad] bg-white px-2 py-1.5 font-semibold text-ink">
+                    {dailyOptions.map((m) => <option key={m} value={m}>{formatMinutes(m)}</option>)}
+                  </select>
+                </label>
+              </div>
+              <div className="mt-4"><DayBar tall items={today?.items || []} titleOf={titleOf} dailyMinutes={plan.dailyMinutes} workedMinutes={plan.workedToday} /></div>
+              {today ? (
+                <ul className="mt-2 divide-y divide-line">
+                  {today.items.map((item) => <PlanItem key={item.id} item={item} task={taskById.get(item.id)} onDone={handleWork} />)}
+                </ul>
+              ) : (
+                <p className="mt-4 text-lg text-muted">{plan.workedToday > 0 ? "You finished today's plan." : 'Nothing is planned for today. Paste a message to add tasks.'}</p>
+              )}
+            </section>
+          ) : !error && <p className="text-muted">Loading your plan...</p>}
+
+          {problems > 0 && (
+            <section className="rounded-lg border-l-4 border-danger bg-white p-5">
+              <h2 className="flex items-center gap-2 text-xl font-bold text-danger"><AlertTriangle size={20} /> Needs attention</h2>
+              <ul className="mt-3 space-y-2">
+                {plan.late.map((t) => (
+                  <li key={t.id}><strong>{titleOf(t.id)}</strong> {t.alreadyOverdue ? `was due ${formatDate(t.dueDate)}` : `will finish ${plural(t.daysLate, 'day')} late`}</li>
+                ))}
+                {plan.missed.map((t) => (
+                  <li key={t.id} className="flex flex-wrap items-center gap-x-3">
+                    <span><strong>{titleOf(t.id)}</strong> was on {formatDate(t.date)}</span>
+                    <button onClick={() => handleClear(taskById.get(t.id))} className="font-semibold text-pen underline">Clear</button>
+                  </li>
+                ))}
+              </ul>
+              {plan.suggestedDailyMinutes && (
+                <button onClick={() => handleDaily(plan.suggestedDailyMinutes)} className="btn mt-4">Plan {formatMinutes(plan.suggestedDailyMinutes)} a day to meet every deadline</button>
+              )}
+            </section>
+          )}
         </div>
-      </header>
 
-      <main className="mx-auto max-w-3xl space-y-8 px-4 py-6">
-        {error && <p role="alert" className="rounded-lg border border-red-500/30 bg-red-500/10 px-4 py-3 text-sm text-red-400">{error}</p>}
-        {notice && (
-          <p role="status" className="flex items-center justify-between gap-3 rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-4 py-3 text-sm text-emerald-400">
-            <span>{notice.text}</span>
-            {notice.undo && <button onClick={notice.undo} className="font-medium underline">Undo</button>}
-          </p>
-        )}
-
-        {suggestions === null ? (
-          <section>
-            <label htmlFor="message" className="text-xl font-semibold">Paste any message</label>
-            <p className="mt-1 text-sm text-slate-400">An email, a WhatsApp notice, meeting notes or a plan from an AI chat.</p>
+        <div className="space-y-8">
+          <section className="panel p-5">
+            <label htmlFor="message" className="text-xl font-bold">Paste any message</label>
+            <p className="mt-1 text-muted">An email, a WhatsApp notice, meeting notes or a plan from an AI chat.</p>
             <textarea
               id="message"
               rows={5}
@@ -209,106 +250,35 @@ export default function PlannerPage() {
               value={text}
               onChange={(e) => setText(e.target.value)}
               placeholder="Capgemini test on 12 Jan, 10 am. Register by 8 Jan. Bring your resume and ID card."
-              className={`${inputClass} mt-3 w-full px-4 py-3 text-base placeholder-slate-500`}
+              className="field mt-3"
             />
-            <button
-              onClick={handleExtract}
-              disabled={!text.trim() || busy === 'extract'}
-              className="mt-2 flex w-full items-center justify-center gap-2 rounded-lg bg-indigo-600 px-5 py-2.5 font-medium hover:bg-indigo-500 disabled:cursor-not-allowed disabled:opacity-50 sm:w-auto"
-            >
-              {busy === 'extract' ? <Loader2 size={16} className="animate-spin" /> : <Sparkles size={16} />}
+            <button onClick={handleExtract} disabled={!text.trim() || busy === 'extract'} className="btn mt-3 w-full">
+              {busy === 'extract' ? <Loader2 size={18} className="animate-spin" /> : <Sparkles size={18} />}
               {busy === 'extract' ? 'Reading...' : 'Find tasks'}
             </button>
           </section>
-        ) : (
-          <section>
-            <div className="flex items-center justify-between">
-              <h2 className="text-xl font-semibold">Check before adding</h2>
-              <button onClick={() => setSuggestions(null)} aria-label="Go back to the message" className="rounded-lg p-2 text-slate-400 hover:bg-slate-800 hover:text-white"><X size={18} /></button>
-            </div>
-            {suggestions.length === 0 ? (
-              <p className="mt-3 text-slate-400">No tasks found in this message.</p>
-            ) : (
-              <>
-                <ul className="mt-3 space-y-3">
-                  {suggestions.map((task, i) => (
-                    <Suggestion key={i} index={i} task={task} onChange={(next) => setSuggestions((all) => all.map((t, j) => (j === i ? next : t)))} />
-                  ))}
-                </ul>
-                <button
-                  onClick={handleConfirm}
-                  disabled={selectedCount === 0 || busy === 'confirm'}
-                  className="mt-4 w-full rounded-lg bg-indigo-600 px-5 py-2.5 font-medium hover:bg-indigo-500 disabled:cursor-not-allowed disabled:opacity-50 sm:w-auto"
-                >
-                  Add {selectedCount} {selectedCount === 1 ? 'task' : 'tasks'}
-                </button>
-              </>
-            )}
-          </section>
-        )}
 
-        {plan && (
-          <>
-            {(plan.late.length > 0 || plan.missed.length > 0) && (
-              <section className="rounded-xl border border-amber-500/30 bg-amber-500/10 p-4">
-                <h2 className="flex items-center gap-2 font-semibold text-amber-400"><AlertTriangle size={16} /> Needs attention</h2>
-                <ul className="mt-2 space-y-1 text-sm text-slate-300">
-                  {plan.late.map((t) => (
-                    <li key={t.id}>
-                      {taskById.get(t.id).title}: {t.alreadyOverdue ? `was due ${formatDate(t.dueDate)}` : `will finish ${t.daysLate} ${t.daysLate === 1 ? 'day' : 'days'} late`}
-                    </li>
-                  ))}
-                  {plan.missed.map((t) => (
-                    <li key={t.id} className="flex flex-wrap items-center gap-x-3">
-                      <span>{taskById.get(t.id).title}: was on {formatDate(t.date)}</span>
-                      <button onClick={() => handleClear(taskById.get(t.id))} className="text-amber-400 underline">Clear</button>
-                    </li>
-                  ))}
-                </ul>
-                {plan.suggestedDailyMinutes && (
-                  <button onClick={() => handleDaily(plan.suggestedDailyMinutes)} className="mt-3 rounded-lg bg-amber-500 px-4 py-2 text-sm font-medium text-slate-950 hover:bg-amber-400">
-                    Plan {formatMinutes(plan.suggestedDailyMinutes)} a day to meet every deadline
-                  </button>
-                )}
-              </section>
-            )}
-
+          {upcoming.length > 0 && (
             <section>
-              <div className="flex flex-wrap items-center justify-between gap-3">
-                <h2 className="text-xl font-semibold">Today</h2>
-                <label className="flex items-center gap-2 text-sm text-slate-400">
-                  Free time a day
-                  <select value={plan.dailyMinutes} onChange={(e) => handleDaily(Number(e.target.value))} className={inputClass}>
-                    {dailyOptions.map((m) => <option key={m} value={m}>{formatMinutes(m)}</option>)}
-                  </select>
-                </label>
-              </div>
-              {today ? (
-                <ul className="mt-3 space-y-2">
-                  {today.items.map((item) => <PlanItem key={item.id} item={item} task={taskById.get(item.id)} onDone={handleWork} />)}
-                </ul>
-              ) : (
-                <p className="mt-3 rounded-xl border border-dashed border-slate-800 p-6 text-center text-slate-400">{plan.workedToday > 0 ? 'You finished today\'s plan.' : 'Nothing planned for today.'}</p>
-              )}
+              <h2 className="text-xl font-bold">Next days</h2>
+              <ul className="mt-3 space-y-4">
+                {upcoming.map((day) => (
+                  <li key={day.date}>
+                    <div className="flex justify-between gap-3">
+                      <span className="font-semibold">{formatDate(day.date)}</span>
+                      <span className={`tabular-nums ${day.usedMinutes > plan.dailyMinutes ? 'font-semibold text-danger' : 'text-muted'}`}>
+                        {day.usedMinutes > plan.dailyMinutes ? `${formatMinutes(day.usedMinutes - plan.dailyMinutes)} too much` : formatMinutes(day.usedMinutes)}
+                      </span>
+                    </div>
+                    <div className="mt-1"><DayBar items={day.items} titleOf={titleOf} dailyMinutes={plan.dailyMinutes} /></div>
+                    <p className="mt-1 text-sm break-words text-muted">{day.items.map((i) => titleOf(i.id)).join(', ')}</p>
+                  </li>
+                ))}
+              </ul>
             </section>
-
-            {upcoming.length > 0 && (
-              <section>
-                <h2 className="text-xl font-semibold">Next days</h2>
-                <ul className="mt-3 divide-y divide-slate-800">
-                  {upcoming.map((day) => (
-                    <li key={day.date} className="flex gap-4 py-3 text-sm">
-                      <span className="w-24 shrink-0 text-slate-400">{formatDate(day.date)}</span>
-                      <span className="min-w-0 flex-1 break-words">{day.items.map((i) => taskById.get(i.id).title).join(', ')}</span>
-                      <span className={`shrink-0 ${day.usedMinutes > plan.dailyMinutes ? 'text-amber-400' : 'text-slate-500'}`}>{formatMinutes(day.usedMinutes)}</span>
-                    </li>
-                  ))}
-                </ul>
-              </section>
-            )}
-          </>
-        )}
-      </main>
-    </div>
+          )}
+        </div>
+      </div>
+    </>
   );
 }

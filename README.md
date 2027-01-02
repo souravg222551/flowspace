@@ -2,6 +2,8 @@
 
 **Paste any message. Get a daily plan. FlowSpace fixes the plan when you fall behind.**
 
+![The daily plan](docs/plan.png)
+
 ## How the planner works
 
 1. Paste a message, or share it from another Android app once FlowSpace is installed.

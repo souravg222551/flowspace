@@ -1,677 +1,224 @@
-import { useState, useEffect, useRef } from 'react';
-import { useNavigate } from 'react-router-dom';
-import {
-  Plus, Search, Folder, Link, Code, FileText,
-  File, Image, Film, Trash2, Pin, PinOff,
-  Upload, X, ArrowLeft, ExternalLink, Copy,
-  Check, FolderPlus,
-} from 'lucide-react';
-import Sidebar from '../components/Sidebar';
+import { useEffect, useState } from 'react';
+import { Check, Code, Copy, FileText, Film, Image, Link2, Pin, Trash2, Upload } from 'lucide-react';
+import Alert from '../components/Alert';
 import Modal from '../components/Modal';
-import {
-  getResources, getFolders, uploadFile,
-  saveLink, saveSnippet, updateResource, deleteResource,
-} from '../api/resources';
-import { getWorkspaces } from '../api/workspaces';
-import { getProjects } from '../api/projects';
+import NeedWorkspace from '../components/NeedWorkspace';
+import { deleteResource, getResources, saveLink, saveSnippet, updateResource, uploadFile } from '../api/resources';
+import { useWorkspace } from '../context/useWorkspace';
+import { errorText } from '../utils/format';
 
-const FILE_ICONS = {
-  pdf: { icon: FileText, color: '#ef4444', bg: '#fef2f2' },
-  image: { icon: Image, color: '#8b5cf6', bg: '#f5f3ff' },
-  video: { icon: Film, color: '#f59e0b', bg: '#fffbeb' },
-  doc: { icon: FileText, color: '#3b82f6', bg: '#eff6ff' },
-  txt: { icon: FileText, color: '#64748b', bg: '#f8fafc' },
-  file: { icon: File, color: '#64748b', bg: '#f8fafc' },
-};
+const TYPES = [
+  { id: 'all', label: 'Everything' },
+  { id: 'file', label: 'Files' },
+  { id: 'link', label: 'Links' },
+  { id: 'snippet', label: 'Code' },
+];
+const LANGUAGES = ['javascript', 'typescript', 'python', 'html', 'css', 'sql', 'bash', 'json', 'text'];
+const MAX_BYTES = 4 * 1024 * 1024;
+const FILE_TYPES = '.jpg,.jpeg,.png,.gif,.pdf,.doc,.docx,.txt,.mp4,.webm';
 
-const LANGUAGES = ['javascript', 'python', 'html', 'css', 'sql', 'bash', 'json', 'typescript', 'text'];
+const formatSize = (bytes) => (bytes < 1024 * 1024 ? `${Math.max(1, Math.round(bytes / 1024))} KB` : `${(bytes / 1024 / 1024).toFixed(1)} MB`);
 
-const SNIPPET_COLORS = ['#6366f1', '#8b5cf6', '#ec4899', '#f59e0b', '#10b981', '#3b82f6'];
+// Only open web links. A saved address could also be a script.
+const isWebLink = (url) => /^https?:\/\//i.test(url || '');
 
-function FileCard({ resource, onDelete, onPin, onCopy }) {
+const ICONS = { link: Link2, snippet: Code, image: Image, video: Film };
+
+function Item({ item, onPin, onDelete }) {
   const [copied, setCopied] = useState(false);
-  const fileInfo = FILE_ICONS[resource.fileType] || FILE_ICONS.file;
-  const Icon = fileInfo.icon;
+  const Icon = ICONS[item.type] || ICONS[item.fileType] || FileText;
+  const address = item.type === 'file' ? item.fileUrl : item.url;
+  const details = {
+    file: [item.fileType?.toUpperCase(), item.fileSize && formatSize(item.fileSize)],
+    link: [item.url?.replace(/^https?:\/\/(www\.)?/, '').replace(/\/$/, '')],
+    snippet: [item.language],
+  }[item.type];
 
-  const formatSize = (bytes) => {
-    if (!bytes) return '';
-    if (bytes < 1024) return `${bytes} B`;
-    if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
-    return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
-  };
-
-  const handleCopy = () => {
-    navigator.clipboard.writeText(resource.fileUrl);
+  const copy = async () => {
+    await navigator.clipboard.writeText(item.type === 'snippet' ? item.content : address);
     setCopied(true);
-    setTimeout(() => setCopied(false), 2000);
+    setTimeout(() => setCopied(false), 1500);
   };
 
   return (
-    <div className="bg-white border border-slate-200 rounded-2xl p-4 hover:border-slate-300 hover:shadow-md transition-all group">
-      <div className="flex items-start justify-between mb-3">
-        <div
-          className="w-10 h-10 rounded-xl flex items-center justify-center flex-shrink-0"
-          style={{ backgroundColor: fileInfo.bg }}
-        >
-          <Icon size={18} style={{ color: fileInfo.color }} />
+    <li className="p-4">
+      <div className="flex items-start gap-3">
+        <Icon size={22} className="mt-0.5 shrink-0 text-pen" />
+        <div className="min-w-0 flex-1">
+          {isWebLink(address)
+            ? <a href={address} target="_blank" rel="noreferrer" className="font-semibold break-words hover:text-pen hover:underline">{item.name}</a>
+            : <span className="font-semibold break-words">{item.name}</span>}
+          <p className="truncate text-sm text-muted">{[...details, item.folder !== 'General' && `in ${item.folder}`, ...(item.tags || []).filter(Boolean).map((t) => `#${t}`)].filter(Boolean).join(', ')}</p>
         </div>
-        <div className="flex items-center gap-1 opacity-0 group-hover:opacity-100 transition-opacity">
-          <button onClick={() => onPin(resource)} className="p-1.5 text-slate-400 hover:text-indigo-500 rounded-lg hover:bg-slate-50" title={resource.isPinned ? 'Unpin' : 'Pin'}>
-            {resource.isPinned ? <PinOff size={14} /> : <Pin size={14} />}
-          </button>
-          <button onClick={handleCopy} className="p-1.5 text-slate-400 hover:text-indigo-500 rounded-lg hover:bg-slate-50" title="Copy URL">
-            {copied ? <Check size={14} className="text-green-500" /> : <Copy size={14} />}
-          </button>
-          <a href={resource.fileUrl} target="_blank" rel="noreferrer" className="p-1.5 text-slate-400 hover:text-indigo-500 rounded-lg hover:bg-slate-50" title="Open">
-            <ExternalLink size={14} />
-          </a>
-          <button onClick={() => onDelete(resource._id)} className="p-1.5 text-slate-400 hover:text-red-500 rounded-lg hover:bg-slate-50">
-            <Trash2 size={14} />
-          </button>
+        <div className="-my-1.5 flex">
+          <button onClick={copy} className="btn-icon" aria-label={`Copy ${item.name}`} title="Copy">{copied ? <Check size={18} className="text-ok" /> : <Copy size={18} />}</button>
+          <button onClick={() => onPin(item)} className="btn-icon" aria-label={`${item.isPinned ? 'Unpin' : 'Pin'} ${item.name}`} title={item.isPinned ? 'Unpin' : 'Pin'}><Pin size={18} className={item.isPinned ? 'fill-pen text-pen' : ''} /></button>
+          <button onClick={() => onDelete(item)} className="btn-icon hover:text-danger" aria-label={`Delete ${item.name}`} title="Delete"><Trash2 size={18} /></button>
         </div>
       </div>
-
-      <h3 className="text-sm font-semibold text-slate-700 truncate mb-1">{resource.name}</h3>
-      <div className="flex items-center gap-2 flex-wrap">
-        <span className="text-xs text-slate-400 uppercase font-medium">{resource.fileType}</span>
-        {resource.fileSize && <span className="text-xs text-slate-400">{formatSize(resource.fileSize)}</span>}
-        {resource.isPinned && <Pin size={10} className="text-indigo-400" />}
-      </div>
-      {resource.tags?.length > 0 && (
-        <div className="flex gap-1 flex-wrap mt-2">
-          {resource.tags.map((tag) => (
-            <span key={tag} className="text-xs bg-slate-100 text-slate-500 px-2 py-0.5 rounded-full">{tag}</span>
-          ))}
-        </div>
-      )}
-    </div>
+      {item.type === 'snippet' && <pre className="mt-3 max-h-48 overflow-auto rounded-md bg-ink p-4 text-sm text-white">{item.content}</pre>}
+    </li>
   );
 }
 
-function LinkCard({ resource, onDelete, onPin }) {
-  return (
-    <div className="bg-white border border-slate-200 rounded-2xl p-4 hover:border-slate-300 hover:shadow-md transition-all group">
-      <div className="flex items-start justify-between mb-3">
-        <div className="w-10 h-10 rounded-xl bg-blue-50 flex items-center justify-center flex-shrink-0 overflow-hidden">
-          {resource.favicon
-            ? <img src={resource.favicon} alt="" className="w-6 h-6" onError={(e) => { e.target.style.display = 'none'; }} />
-            : <Link size={18} className="text-blue-500" />}
-        </div>
-        <div className="flex items-center gap-1 opacity-0 group-hover:opacity-100 transition-opacity">
-          <button onClick={() => onPin(resource)} className="p-1.5 text-slate-400 hover:text-indigo-500 rounded-lg hover:bg-slate-50">
-            {resource.isPinned ? <PinOff size={14} /> : <Pin size={14} />}
-          </button>
-          <a href={resource.url} target="_blank" rel="noreferrer" className="p-1.5 text-slate-400 hover:text-indigo-500 rounded-lg hover:bg-slate-50">
-            <ExternalLink size={14} />
-          </a>
-          <button onClick={() => onDelete(resource._id)} className="p-1.5 text-slate-400 hover:text-red-500 rounded-lg hover:bg-slate-50">
-            <Trash2 size={14} />
-          </button>
-        </div>
-      </div>
+function AddForm({ type, folders, onSave }) {
+  const [form, setForm] = useState({ name: '', url: '', content: '', language: 'javascript', folder: 'General', tags: '' });
+  const [file, setFile] = useState(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const set = (key) => (e) => setForm((all) => ({ ...all, [key]: e.target.value }));
 
-      <h3 className="text-sm font-semibold text-slate-700 truncate mb-1">{resource.name}</h3>
-      <p className="text-xs text-slate-400 truncate mb-2">{resource.url}</p>
-      {resource.tags?.length > 0 && (
-        <div className="flex gap-1 flex-wrap">
-          {resource.tags.map((tag) => (
-            <span key={tag} className="text-xs bg-slate-100 text-slate-500 px-2 py-0.5 rounded-full">{tag}</span>
-          ))}
-        </div>
-      )}
-    </div>
-  );
-}
+  const chooseFile = (event) => {
+    const next = event.target.files[0] || null;
+    const tooBig = next?.size > MAX_BYTES;
+    setError(tooBig ? 'This file is over 4 MB. Choose a smaller one.' : '');
+    setFile(tooBig ? null : next);
+  };
 
-function SnippetCard({ resource, onDelete, onPin }) {
-  const [copied, setCopied] = useState(false);
-
-  const handleCopy = () => {
-    navigator.clipboard.writeText(resource.content);
-    setCopied(true);
-    setTimeout(() => setCopied(false), 2000);
+  const submit = async (event) => {
+    event.preventDefault();
+    setBusy(true);
+    setError('');
+    try {
+      await onSave({ ...form, name: form.name.trim(), folder: form.folder.trim() || 'General' }, file);
+    } catch (err) {
+      setError(errorText(err));
+      setBusy(false);
+    }
   };
 
   return (
-    <div className="bg-white border border-slate-200 rounded-2xl p-4 hover:border-slate-300 hover:shadow-md transition-all group col-span-1 sm:col-span-2">
-      <div className="flex items-start justify-between mb-3">
-        <div className="flex items-center gap-2">
-          <div className="w-8 h-8 rounded-lg flex items-center justify-center" style={{ backgroundColor: resource.color + '20' }}>
-            <Code size={15} style={{ color: resource.color }} />
-          </div>
-          <div>
-            <h3 className="text-sm font-semibold text-slate-700">{resource.name}</h3>
-            {resource.language && (
-              <span className="text-xs text-slate-400 uppercase font-medium">{resource.language}</span>
+    <form onSubmit={submit} className="space-y-4">
+      <Alert>{error}</Alert>
+      {type === 'file' && (
+        <label className="block font-semibold">File
+          <input type="file" required accept={FILE_TYPES} onChange={chooseFile} className="field file:mr-3 file:rounded file:border-0 file:bg-pen-soft file:px-3 file:py-1 file:font-semibold file:text-pen" />
+          <span className="mt-1 block text-sm font-normal text-muted">Image, PDF, Word, text or video, up to 4 MB</span>
+        </label>
+      )}
+      {type === 'link' && <label className="block font-semibold">Web address<input type="url" required autoFocus pattern="https?://.+" title="Start with https://" value={form.url} onChange={set('url')} placeholder="https://" className="field" /></label>}
+      <label className="block font-semibold">Name{type !== 'snippet' && <span className="font-normal text-muted"> (optional)</span>}
+        <input required={type === 'snippet'} autoFocus={type === 'snippet'} maxLength={120} value={form.name} onChange={set('name')} className="field" />
+      </label>
+      {type === 'snippet' && (
+        <>
+          <label className="block font-semibold">Language<select value={form.language} onChange={set('language')} className="field">{LANGUAGES.map((l) => <option key={l}>{l}</option>)}</select></label>
+          <label className="block font-semibold">Code<textarea required rows={6} spellCheck={false} value={form.content} onChange={set('content')} className="field font-mono text-sm" /></label>
+        </>
+      )}
+      <div className="grid grid-cols-2 gap-4">
+        <label className="font-semibold">Folder<input list="folders" maxLength={60} value={form.folder} onChange={set('folder')} className="field" /></label>
+        <datalist id="folders">{folders.map((f) => <option key={f} value={f} />)}</datalist>
+        <label className="font-semibold">Tags<input value={form.tags} onChange={set('tags')} placeholder="college, sql" className="field" /></label>
+      </div>
+      <button disabled={busy} className="btn w-full">{busy ? 'Saving...' : 'Save'}</button>
+    </form>
+  );
+}
+
+function Vault({ workspaceId }) {
+  const [items, setItems] = useState(null);
+  const [type, setType] = useState('all');
+  const [folder, setFolder] = useState('');
+  const [search, setSearch] = useState('');
+  const [adding, setAdding] = useState('');
+  const [error, setError] = useState('');
+
+  useEffect(() => {
+    getResources(workspaceId).then((res) => setItems(res.data)).catch((err) => setError(errorText(err)));
+  }, [workspaceId]);
+
+  const folders = [...new Set(['General', ...(items || []).map((i) => i.folder)])].sort();
+  const query = search.trim().toLowerCase();
+  const shown = (items || [])
+    .filter((i) => (type === 'all' || i.type === type) && (!folder || i.folder === folder))
+    .filter((i) => !query || [i.name, i.url, ...(i.tags || [])].some((text) => text?.toLowerCase().includes(query)))
+    .sort((a, b) => b.isPinned - a.isPinned);
+
+  const save = async (form, file) => {
+    let res;
+    if (adding === 'file') {
+      const body = new FormData();
+      body.append('workspace', workspaceId); // text fields go before the file
+      body.append('name', form.name || file.name);
+      body.append('folder', form.folder);
+      body.append('tags', form.tags);
+      body.append('file', file);
+      res = await uploadFile(body);
+    } else {
+      res = await (adding === 'link' ? saveLink : saveSnippet)({ ...form, workspace: workspaceId });
+    }
+    setItems((all) => [res.data, ...all]);
+    setAdding('');
+  };
+
+  const run = async (action) => {
+    setError('');
+    try {
+      await action();
+    } catch (err) {
+      setError(errorText(err));
+    }
+  };
+
+  const pin = (item) => run(async () => {
+    const res = await updateResource(item._id, { isPinned: !item.isPinned });
+    setItems((all) => all.map((i) => (i._id === item._id ? res.data : i)));
+  });
+
+  const remove = (item) => window.confirm(`Delete "${item.name}"?`) && run(async () => {
+    await deleteResource(item._id);
+    setItems((all) => all.filter((i) => i._id !== item._id));
+  });
+
+  return (
+    <>
+      <title>Vault | FlowSpace</title>
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <h1 className="text-3xl font-bold">Vault</h1>
+        <div className="flex flex-wrap gap-2">
+          <button onClick={() => setAdding('file')} className="btn"><Upload size={18} /> Upload file</button>
+          <button onClick={() => setAdding('link')} className="btn-plain"><Link2 size={18} /> Save link</button>
+          <button onClick={() => setAdding('snippet')} className="btn-plain"><Code size={18} /> Save code</button>
+        </div>
+      </div>
+      {error && <div className="mt-4"><Alert>{error}</Alert></div>}
+
+      {items?.length === 0 && <p className="mt-6 max-w-prose text-lg text-muted">Nothing here yet. Keep files, useful links and pieces of code in one place.</p>}
+      {items?.length > 0 && (
+        <>
+          <div className="mt-6 flex flex-wrap items-center gap-3">
+            <div role="group" aria-label="Type" className="flex max-w-full overflow-x-auto rounded-md border border-line bg-white p-1">
+              {TYPES.map((t) => (
+                <button key={t.id} onClick={() => setType(t.id)} aria-pressed={type === t.id} className={`rounded px-3 py-1.5 font-semibold ${type === t.id ? 'bg-pen text-white' : 'text-muted hover:text-pen'}`}>{t.label}</button>
+              ))}
+            </div>
+            {folders.length > 1 && (
+              <select aria-label="Folder" value={folder} onChange={(e) => setFolder(e.target.value)} className="field mt-0 w-auto">
+                <option value="">All folders</option>
+                {folders.map((f) => <option key={f}>{f}</option>)}
+              </select>
             )}
+            <input type="search" aria-label="Search the vault" placeholder="Search name or tag" value={search} onChange={(e) => setSearch(e.target.value)} className="field mt-0 min-w-48 flex-1" />
           </div>
-        </div>
-        <div className="flex items-center gap-1 opacity-0 group-hover:opacity-100 transition-opacity">
-          <button onClick={() => onPin(resource)} className="p-1.5 text-slate-400 hover:text-indigo-500 rounded-lg hover:bg-slate-50">
-            {resource.isPinned ? <PinOff size={14} /> : <Pin size={14} />}
-          </button>
-          <button onClick={handleCopy} className="p-1.5 text-slate-400 hover:text-indigo-500 rounded-lg hover:bg-slate-50">
-            {copied ? <Check size={14} className="text-green-500" /> : <Copy size={14} />}
-          </button>
-          <button onClick={() => onDelete(resource._id)} className="p-1.5 text-slate-400 hover:text-red-500 rounded-lg hover:bg-slate-50">
-            <Trash2 size={14} />
-          </button>
-        </div>
-      </div>
-
-      <pre className="bg-slate-900 text-slate-100 rounded-xl p-4 text-xs overflow-x-auto max-h-40 font-mono">
-        {resource.content}
-      </pre>
-
-      {resource.tags?.length > 0 && (
-        <div className="flex gap-1 flex-wrap mt-2">
-          {resource.tags.map((tag) => (
-            <span key={tag} className="text-xs bg-slate-100 text-slate-500 px-2 py-0.5 rounded-full">{tag}</span>
-          ))}
-        </div>
+          {shown.length > 0
+            ? <ul className="panel mt-4 divide-y divide-line">{shown.map((item) => <Item key={item._id} item={item} onPin={pin} onDelete={remove} />)}</ul>
+            : <p className="mt-6 text-lg text-muted">Nothing matches.</p>}
+        </>
       )}
-    </div>
+
+      {adding && (
+        <Modal title={{ file: 'Upload file', link: 'Save link', snippet: 'Save code' }[adding]} onClose={() => setAdding('')}>
+          <AddForm type={adding} folders={folders} onSave={save} />
+        </Modal>
+      )}
+    </>
   );
 }
 
 export default function VaultPage() {
-  const [workspaces, setWorkspaces] = useState([]);
-  const [allProjects, setAllProjects] = useState([]);
-  const [selectedWorkspace, setSelectedWorkspace] = useState(null);
-  const [resources, setResources] = useState([]);
-  const [folders, setFolders] = useState(['General']);
-  const [selectedFolder, setSelectedFolder] = useState('All');
-  const [selectedType, setSelectedType] = useState('all');
-  const [search, setSearch] = useState('');
-  const [loading, setLoading] = useState(false);
-
-  // Modals
-  const [showUploadModal, setShowUploadModal] = useState(false);
-  const [showLinkModal, setShowLinkModal] = useState(false);
-  const [showSnippetModal, setShowSnippetModal] = useState(false);
-  const [showFolderModal, setShowFolderModal] = useState(false);
-  const [showAddMenu, setShowAddMenu] = useState(false);
-
-  // Forms
-  const [uploadForm, setUploadForm] = useState({ name: '', folder: 'General', tags: '' });
-  const [uploadFile_state, setUploadFile_state] = useState(null);
-  const [linkForm, setLinkForm] = useState({ name: '', url: '', folder: 'General', tags: '' });
-  const [snippetForm, setSnippetForm] = useState({ name: '', content: '', language: 'javascript', folder: 'General', tags: '', color: '#6366f1' });
-  const [newFolder, setNewFolder] = useState('');
-  const [submitting, setSubmitting] = useState(false);
-  const [dragOver, setDragOver] = useState(false);
-
-  const fileInputRef = useRef(null);
-  const navigate = useNavigate();
-
-  useEffect(() => {
-    getWorkspaces().then((res) => {
-      setWorkspaces(res.data);
-      if (res.data.length > 0) setSelectedWorkspace(res.data[0]);
-    });
-  }, []);
-
-  useEffect(() => {
-    if (!selectedWorkspace) return;
-    loadResources();
-    getFolders(selectedWorkspace._id).then((res) => {
-      setFolders(['General', ...res.data.filter((f) => f !== 'General')]);
-    });
-    getProjects(selectedWorkspace._id).then((res) => setAllProjects(res.data));
-  }, [selectedWorkspace]);
-
-  const loadResources = async () => {
-    if (!selectedWorkspace) return;
-    setLoading(true);
-    try {
-      const params = {};
-      if (selectedFolder !== 'All') params.folder = selectedFolder;
-      if (selectedType !== 'all') params.type = selectedType;
-      const res = await getResources(selectedWorkspace._id, params);
-      setResources(res.data);
-    } catch (err) {
-      console.error(err);
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  useEffect(() => {
-    loadResources();
-  }, [selectedFolder, selectedType]);
-
-  const handleFileUpload = async () => {
-    if (!uploadFile_state) return;
-    setSubmitting(true);
-    try {
-      const formData = new FormData();
-      formData.append('file', uploadFile_state);
-      formData.append('workspace', selectedWorkspace._id);
-      formData.append('folder', uploadForm.folder);
-      formData.append('tags', uploadForm.tags);
-      if (uploadForm.name) formData.append('name', uploadForm.name);
-
-      const res = await uploadFile(formData);
-      setResources((prev) => [res.data, ...prev]);
-      setShowUploadModal(false);
-      setUploadFile_state(null);
-      setUploadForm({ name: '', folder: 'General', tags: '' });
-    } catch (err) {
-      console.error(err);
-    } finally {
-      setSubmitting(false);
-    }
-  };
-
-  const handleSaveLink = async () => {
-    if (!linkForm.url) return;
-    setSubmitting(true);
-    try {
-      const res = await saveLink({ ...linkForm, workspace: selectedWorkspace._id });
-      setResources((prev) => [res.data, ...prev]);
-      setShowLinkModal(false);
-      setLinkForm({ name: '', url: '', folder: 'General', tags: '' });
-    } catch (err) {
-      console.error(err);
-    } finally {
-      setSubmitting(false);
-    }
-  };
-
-  const handleSaveSnippet = async () => {
-    if (!snippetForm.name || !snippetForm.content) return;
-    setSubmitting(true);
-    try {
-      const res = await saveSnippet({ ...snippetForm, workspace: selectedWorkspace._id });
-      setResources((prev) => [res.data, ...prev]);
-      setShowSnippetModal(false);
-      setSnippetForm({ name: '', content: '', language: 'javascript', folder: 'General', tags: '', color: '#6366f1' });
-    } catch (err) {
-      console.error(err);
-    } finally {
-      setSubmitting(false);
-    }
-  };
-
-  const handleDelete = async (id) => {
-    if (!window.confirm('Delete this resource?')) return;
-    try {
-      await deleteResource(id);
-      setResources((prev) => prev.filter((r) => r._id !== id));
-    } catch (err) {
-      console.error(err);
-    }
-  };
-
-  const handlePin = async (resource) => {
-    try {
-      const res = await updateResource(resource._id, { isPinned: !resource.isPinned });
-      setResources((prev) =>
-        prev.map((r) => r._id === resource._id ? res.data : r)
-          .sort((a, b) => b.isPinned - a.isPinned)
-      );
-    } catch (err) {
-      console.error(err);
-    }
-  };
-
-  const handleAddFolder = () => {
-    if (!newFolder.trim()) return;
-    setFolders((prev) => [...prev, newFolder.trim()]);
-    setNewFolder('');
-    setShowFolderModal(false);
-  };
-
-  const handleDrop = (e) => {
-    e.preventDefault();
-    setDragOver(false);
-    const file = e.dataTransfer.files[0];
-    if (file) {
-      setUploadFile_state(file);
-      setUploadForm((prev) => ({ ...prev, name: file.name }));
-      setShowUploadModal(true);
-    }
-  };
-
-  const filteredResources = resources.filter((r) =>
-    r.name.toLowerCase().includes(search.toLowerCase()) ||
-    r.tags?.some((t) => t.toLowerCase().includes(search.toLowerCase()))
-  );
-
-  const stats = {
-    files: resources.filter((r) => r.type === 'file').length,
-    links: resources.filter((r) => r.type === 'link').length,
-    snippets: resources.filter((r) => r.type === 'snippet').length,
-  };
-
-  return (
-    <div className="min-h-screen bg-slate-50 flex">
-      <Sidebar
-        workspaces={workspaces}
-        projects={allProjects}
-        selectedWorkspace={selectedWorkspace}
-        onSelectWorkspace={(ws) => { setSelectedWorkspace(ws); setResources([]); }}
-        onCreateWorkspace={() => navigate('/dashboard')}
-        onCreateProject={() => navigate('/dashboard')}
-      />
-
-      <div className="ml-64 flex-1 flex">
-        {/* Left panel — folders + filters */}
-        <div className="w-56 bg-white border-r border-slate-100 flex flex-col h-screen sticky top-0">
-          <div className="px-4 py-4 border-b border-slate-100">
-            <div className="flex items-center gap-2 mb-1">
-              <button onClick={() => navigate('/dashboard')} className="text-slate-400 hover:text-slate-600">
-                <ArrowLeft size={16} />
-              </button>
-              <h2 className="text-sm font-bold text-slate-700">Vault</h2>
-            </div>
-            <p className="text-xs text-slate-400 ml-6">{resources.length} resources</p>
-          </div>
-
-          <div className="flex-1 overflow-y-auto py-3 px-3">
-            {/* Type filters */}
-            <p className="text-xs font-semibold text-slate-400 uppercase tracking-wider px-2 mb-2">Type</p>
-            {[
-              { id: 'all', label: 'All Resources', count: resources.length },
-              { id: 'file', label: 'Files', count: stats.files },
-              { id: 'link', label: 'Links', count: stats.links },
-              { id: 'snippet', label: 'Snippets', count: stats.snippets },
-            ].map((t) => (
-              <button
-                key={t.id}
-                onClick={() => setSelectedType(t.id)}
-                className={`w-full flex items-center justify-between px-3 py-2 rounded-lg text-sm mb-0.5 transition-colors ${
-                  selectedType === t.id
-                    ? 'bg-indigo-50 text-indigo-600 font-medium'
-                    : 'text-slate-600 hover:bg-slate-50'
-                }`}
-              >
-                <span>{t.label}</span>
-                <span className={`text-xs px-1.5 py-0.5 rounded-full ${selectedType === t.id ? 'bg-indigo-100 text-indigo-600' : 'bg-slate-100 text-slate-400'}`}>
-                  {t.count}
-                </span>
-              </button>
-            ))}
-
-            {/* Folders */}
-            <div className="flex items-center justify-between px-2 mt-4 mb-2">
-              <p className="text-xs font-semibold text-slate-400 uppercase tracking-wider">Folders</p>
-              <button onClick={() => setShowFolderModal(true)} className="text-slate-400 hover:text-indigo-500 transition-colors">
-                <FolderPlus size={14} />
-              </button>
-            </div>
-            <button
-              onClick={() => setSelectedFolder('All')}
-              className={`w-full flex items-center gap-2 px-3 py-2 rounded-lg text-sm mb-0.5 transition-colors ${
-                selectedFolder === 'All' ? 'bg-indigo-50 text-indigo-600 font-medium' : 'text-slate-600 hover:bg-slate-50'
-              }`}
-            >
-              <Folder size={14} />
-              All Folders
-            </button>
-            {folders.map((folder) => (
-              <button
-                key={folder}
-                onClick={() => setSelectedFolder(folder)}
-                className={`w-full flex items-center gap-2 px-3 py-2 rounded-lg text-sm mb-0.5 transition-colors ${
-                  selectedFolder === folder ? 'bg-indigo-50 text-indigo-600 font-medium' : 'text-slate-600 hover:bg-slate-50'
-                }`}
-              >
-                <Folder size={14} />
-                {folder}
-              </button>
-            ))}
-          </div>
-        </div>
-
-        {/* Main content */}
-        <div className="flex-1 p-6 overflow-y-auto"
-          onDragOver={(e) => { e.preventDefault(); setDragOver(true); }}
-          onDragLeave={() => setDragOver(false)}
-          onDrop={handleDrop}
-        >
-          {/* Header */}
-          <div className="flex items-center justify-between mb-6">
-            <div className="relative flex-1 max-w-sm">
-              <Search size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
-              <input
-                type="text"
-                value={search}
-                onChange={(e) => setSearch(e.target.value)}
-                placeholder="Search resources..."
-                className="w-full pl-9 pr-4 py-2 text-sm bg-white border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-indigo-500 text-slate-700 placeholder-slate-400"
-              />
-            </div>
-
-            {/* Add menu */}
-            <div className="relative ml-4">
-              <button
-                onClick={() => setShowAddMenu(!showAddMenu)}
-                className="flex items-center gap-2 bg-indigo-600 hover:bg-indigo-500 text-white text-sm font-medium px-4 py-2 rounded-xl transition-colors"
-              >
-                <Plus size={16} />
-                Add Resource
-              </button>
-              {showAddMenu && (
-                <div className="absolute right-0 top-11 bg-white border border-slate-200 rounded-xl shadow-lg py-1 z-10 w-44">
-                  <button onClick={() => { setShowAddMenu(false); setShowUploadModal(true); }} className="w-full flex items-center gap-2.5 px-4 py-2.5 text-sm text-slate-700 hover:bg-slate-50">
-                    <Upload size={15} className="text-slate-400" /> Upload File
-                  </button>
-                  <button onClick={() => { setShowAddMenu(false); setShowLinkModal(true); }} className="w-full flex items-center gap-2.5 px-4 py-2.5 text-sm text-slate-700 hover:bg-slate-50">
-                    <Link size={15} className="text-slate-400" /> Save Link
-                  </button>
-                  <button onClick={() => { setShowAddMenu(false); setShowSnippetModal(true); }} className="w-full flex items-center gap-2.5 px-4 py-2.5 text-sm text-slate-700 hover:bg-slate-50">
-                    <Code size={15} className="text-slate-400" /> Add Snippet
-                  </button>
-                </div>
-              )}
-            </div>
-          </div>
-
-          {/* Drag drop zone hint */}
-          {dragOver && (
-            <div className="border-2 border-dashed border-indigo-400 bg-indigo-50 rounded-2xl p-12 text-center mb-6">
-              <Upload size={32} className="text-indigo-400 mx-auto mb-2" />
-              <p className="text-indigo-600 font-medium">Drop your file here</p>
-            </div>
-          )}
-
-          {/* Empty state */}
-          {!loading && filteredResources.length === 0 && !dragOver && (
-            <div className="flex flex-col items-center justify-center h-64 text-center">
-              <div
-                className="w-20 h-20 rounded-2xl flex items-center justify-center mb-4 border-2 border-dashed border-slate-200"
-                onDragOver={(e) => { e.preventDefault(); setDragOver(true); }}
-              >
-                <Upload size={28} className="text-slate-300" />
-              </div>
-              <h3 className="text-slate-700 font-semibold mb-1">No resources yet</h3>
-              <p className="text-slate-400 text-sm mb-4">Upload files, save links, or add code snippets</p>
-              <p className="text-slate-300 text-xs">You can also drag & drop files anywhere on this page</p>
-            </div>
-          )}
-
-          {/* Resources grid */}
-          {filteredResources.length > 0 && (
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-              {filteredResources.map((resource) => {
-                if (resource.type === 'file') return <FileCard key={resource._id} resource={resource} onDelete={handleDelete} onPin={handlePin} />;
-                if (resource.type === 'link') return <LinkCard key={resource._id} resource={resource} onDelete={handleDelete} onPin={handlePin} />;
-                if (resource.type === 'snippet') return <SnippetCard key={resource._id} resource={resource} onDelete={handleDelete} onPin={handlePin} />;
-                return null;
-              })}
-            </div>
-          )}
-        </div>
-      </div>
-
-      {/* Upload Modal */}
-      {showUploadModal && (
-        <Modal title="Upload File" onClose={() => { setShowUploadModal(false); setUploadFile_state(null); }}>
-          <div className="space-y-4">
-            {!uploadFile_state ? (
-              <div
-                onClick={() => fileInputRef.current?.click()}
-                className="border-2 border-dashed border-slate-200 rounded-xl p-8 text-center cursor-pointer hover:border-indigo-400 hover:bg-indigo-50 transition-colors"
-              >
-                <Upload size={28} className="text-slate-300 mx-auto mb-2" />
-                <p className="text-sm font-medium text-slate-600">Click to select a file</p>
-                <p className="text-xs text-slate-400 mt-1">PDF, images, docs, videos up to 4MB</p>
-                <input ref={fileInputRef} type="file" className="hidden" onChange={(e) => {
-                  const f = e.target.files[0];
-                  if (f) { setUploadFile_state(f); setUploadForm((p) => ({ ...p, name: f.name })); }
-                }} />
-              </div>
-            ) : (
-              <div className="flex items-center gap-3 bg-indigo-50 border border-indigo-200 rounded-xl px-4 py-3">
-                <File size={18} className="text-indigo-500 flex-shrink-0" />
-                <div className="flex-1 min-w-0">
-                  <p className="text-sm font-medium text-slate-700 truncate">{uploadFile_state.name}</p>
-                  <p className="text-xs text-slate-400">{(uploadFile_state.size / 1024).toFixed(1)} KB</p>
-                </div>
-                <button onClick={() => setUploadFile_state(null)} className="text-slate-400 hover:text-red-500">
-                  <X size={16} />
-                </button>
-              </div>
-            )}
-            <div>
-              <label className="block text-sm font-medium text-slate-600 mb-1.5">Display name</label>
-              <input type="text" value={uploadForm.name} onChange={(e) => setUploadForm({ ...uploadForm, name: e.target.value })}
-                placeholder="Optional custom name" className="w-full bg-slate-50 border border-slate-200 rounded-lg px-3 py-2 text-sm text-slate-700 focus:outline-none focus:ring-2 focus:ring-indigo-500" />
-            </div>
-            <div className="grid grid-cols-2 gap-3">
-              <div>
-                <label className="block text-sm font-medium text-slate-600 mb-1.5">Folder</label>
-                <select value={uploadForm.folder} onChange={(e) => setUploadForm({ ...uploadForm, folder: e.target.value })}
-                  className="w-full bg-slate-50 border border-slate-200 rounded-lg px-3 py-2 text-sm text-slate-700 focus:outline-none focus:ring-2 focus:ring-indigo-500">
-                  {folders.map((f) => <option key={f} value={f}>{f}</option>)}
-                </select>
-              </div>
-              <div>
-                <label className="block text-sm font-medium text-slate-600 mb-1.5">Tags</label>
-                <input type="text" value={uploadForm.tags} onChange={(e) => setUploadForm({ ...uploadForm, tags: e.target.value })}
-                  placeholder="lecture, notes" className="w-full bg-slate-50 border border-slate-200 rounded-lg px-3 py-2 text-sm text-slate-700 focus:outline-none focus:ring-2 focus:ring-indigo-500" />
-              </div>
-            </div>
-            <button onClick={handleFileUpload} disabled={!uploadFile_state || submitting}
-              className="w-full bg-indigo-600 hover:bg-indigo-500 disabled:bg-indigo-300 text-white font-medium rounded-xl py-2.5 text-sm transition-colors">
-              {submitting ? 'Uploading...' : 'Upload File'}
-            </button>
-          </div>
-        </Modal>
-      )}
-
-      {/* Link Modal */}
-      {showLinkModal && (
-        <Modal title="Save Link" onClose={() => setShowLinkModal(false)}>
-          <div className="space-y-4">
-            <div>
-              <label className="block text-sm font-medium text-slate-600 mb-1.5">URL</label>
-              <input autoFocus type="url" value={linkForm.url} onChange={(e) => setLinkForm({ ...linkForm, url: e.target.value })}
-                placeholder="https://..." className="w-full bg-slate-50 border border-slate-200 rounded-lg px-3 py-2 text-sm text-slate-700 focus:outline-none focus:ring-2 focus:ring-indigo-500" />
-            </div>
-            <div>
-              <label className="block text-sm font-medium text-slate-600 mb-1.5">Name</label>
-              <input type="text" value={linkForm.name} onChange={(e) => setLinkForm({ ...linkForm, name: e.target.value })}
-                placeholder="e.g. React Docs, YouTube Tutorial" className="w-full bg-slate-50 border border-slate-200 rounded-lg px-3 py-2 text-sm text-slate-700 focus:outline-none focus:ring-2 focus:ring-indigo-500" />
-            </div>
-            <div className="grid grid-cols-2 gap-3">
-              <div>
-                <label className="block text-sm font-medium text-slate-600 mb-1.5">Folder</label>
-                <select value={linkForm.folder} onChange={(e) => setLinkForm({ ...linkForm, folder: e.target.value })}
-                  className="w-full bg-slate-50 border border-slate-200 rounded-lg px-3 py-2 text-sm text-slate-700 focus:outline-none focus:ring-2 focus:ring-indigo-500">
-                  {folders.map((f) => <option key={f} value={f}>{f}</option>)}
-                </select>
-              </div>
-              <div>
-                <label className="block text-sm font-medium text-slate-600 mb-1.5">Tags</label>
-                <input type="text" value={linkForm.tags} onChange={(e) => setLinkForm({ ...linkForm, tags: e.target.value })}
-                  placeholder="reference, tutorial" className="w-full bg-slate-50 border border-slate-200 rounded-lg px-3 py-2 text-sm text-slate-700 focus:outline-none focus:ring-2 focus:ring-indigo-500" />
-              </div>
-            </div>
-            <button onClick={handleSaveLink} disabled={!linkForm.url || submitting}
-              className="w-full bg-indigo-600 hover:bg-indigo-500 disabled:bg-indigo-300 text-white font-medium rounded-xl py-2.5 text-sm transition-colors">
-              {submitting ? 'Saving...' : 'Save Link'}
-            </button>
-          </div>
-        </Modal>
-      )}
-
-      {/* Snippet Modal */}
-      {showSnippetModal && (
-        <Modal title="Add Snippet" onClose={() => setShowSnippetModal(false)}>
-          <div className="space-y-4">
-            <div>
-              <label className="block text-sm font-medium text-slate-600 mb-1.5">Name</label>
-              <input autoFocus type="text" value={snippetForm.name} onChange={(e) => setSnippetForm({ ...snippetForm, name: e.target.value })}
-                placeholder="e.g. JWT middleware, Login query" className="w-full bg-slate-50 border border-slate-200 rounded-lg px-3 py-2 text-sm text-slate-700 focus:outline-none focus:ring-2 focus:ring-indigo-500" />
-            </div>
-            <div className="grid grid-cols-2 gap-3">
-              <div>
-                <label className="block text-sm font-medium text-slate-600 mb-1.5">Language</label>
-                <select value={snippetForm.language} onChange={(e) => setSnippetForm({ ...snippetForm, language: e.target.value })}
-                  className="w-full bg-slate-50 border border-slate-200 rounded-lg px-3 py-2 text-sm text-slate-700 focus:outline-none focus:ring-2 focus:ring-indigo-500">
-                  {LANGUAGES.map((l) => <option key={l} value={l}>{l}</option>)}
-                </select>
-              </div>
-              <div>
-                <label className="block text-sm font-medium text-slate-600 mb-1.5">Color</label>
-                <div className="flex gap-1.5 mt-1">
-                  {SNIPPET_COLORS.map((c) => (
-                    <button key={c} onClick={() => setSnippetForm({ ...snippetForm, color: c })}
-                      className={`w-6 h-6 rounded-full transition-transform hover:scale-110 ${snippetForm.color === c ? 'ring-2 ring-offset-1 ring-slate-400 scale-110' : ''}`}
-                      style={{ backgroundColor: c }} />
-                  ))}
-                </div>
-              </div>
-            </div>
-            <div>
-              <label className="block text-sm font-medium text-slate-600 mb-1.5">Code</label>
-              <textarea value={snippetForm.content} onChange={(e) => setSnippetForm({ ...snippetForm, content: e.target.value })}
-                placeholder="Paste your code here..."
-                rows={6}
-                className="w-full bg-slate-900 text-slate-100 border border-slate-700 rounded-lg px-3 py-2 text-xs font-mono focus:outline-none focus:ring-2 focus:ring-indigo-500 resize-none" />
-            </div>
-            <div className="grid grid-cols-2 gap-3">
-              <div>
-                <label className="block text-sm font-medium text-slate-600 mb-1.5">Folder</label>
-                <select value={snippetForm.folder} onChange={(e) => setSnippetForm({ ...snippetForm, folder: e.target.value })}
-                  className="w-full bg-slate-50 border border-slate-200 rounded-lg px-3 py-2 text-sm text-slate-700 focus:outline-none focus:ring-2 focus:ring-indigo-500">
-                  {folders.map((f) => <option key={f} value={f}>{f}</option>)}
-                </select>
-              </div>
-              <div>
-                <label className="block text-sm font-medium text-slate-600 mb-1.5">Tags</label>
-                <input type="text" value={snippetForm.tags} onChange={(e) => setSnippetForm({ ...snippetForm, tags: e.target.value })}
-                  placeholder="auth, api, util" className="w-full bg-slate-50 border border-slate-200 rounded-lg px-3 py-2 text-sm text-slate-700 focus:outline-none focus:ring-2 focus:ring-indigo-500" />
-              </div>
-            </div>
-            <button onClick={handleSaveSnippet} disabled={!snippetForm.name || !snippetForm.content || submitting}
-              className="w-full bg-indigo-600 hover:bg-indigo-500 disabled:bg-indigo-300 text-white font-medium rounded-xl py-2.5 text-sm transition-colors">
-              {submitting ? 'Saving...' : 'Save Snippet'}
-            </button>
-          </div>
-        </Modal>
-      )}
-
-      {/* New Folder Modal */}
-      {showFolderModal && (
-        <Modal title="New Folder" onClose={() => setShowFolderModal(false)}>
-          <div className="space-y-4">
-            <div>
-              <label className="block text-sm font-medium text-slate-600 mb-1.5">Folder name</label>
-              <input autoFocus type="text" value={newFolder} onChange={(e) => setNewFolder(e.target.value)}
-                onKeyDown={(e) => e.key === 'Enter' && handleAddFolder()}
-                placeholder="e.g. Lectures, Projects, References"
-                className="w-full bg-slate-50 border border-slate-200 rounded-lg px-3 py-2 text-sm text-slate-700 focus:outline-none focus:ring-2 focus:ring-indigo-500" />
-            </div>
-            <button onClick={handleAddFolder} disabled={!newFolder.trim()}
-              className="w-full bg-indigo-600 hover:bg-indigo-500 disabled:bg-indigo-300 text-white font-medium rounded-xl py-2.5 text-sm transition-colors">
-              Create Folder
-            </button>
-          </div>
-        </Modal>
-      )}
-    </div>
-  );
+  const { loaded, workspace } = useWorkspace();
+  if (!loaded) return <p className="text-muted">Loading...</p>;
+  if (!workspace) return <NeedWorkspace title="Vault" text="Create a workspace first. It holds your files, projects and notes." />;
+  return <Vault key={workspace._id} workspaceId={workspace._id} />;
 }

@@ -1,18 +1,46 @@
 @import "tailwindcss";
-.ProseMirror p.is-editor-empty:first-child::before {
-  content: attr(data-placeholder);
-  float: left;
-  color: #94a3b8;
-  pointer-events: none;
-  height: 0;
+@import "@fontsource-variable/atkinson-hyperlegible-next";
+
+/* A study planner: pen blue on white, and a yellow marker for words that matter. */
+@theme {
+  --font-sans: "Atkinson Hyperlegible Next Variable", system-ui, sans-serif;
+  --color-paper: #f3f5fb;
+  --color-ink: #171b37;
+  --color-muted: #555b78;
+  --color-line: #d9deeb;
+  --color-pen: #2a3ec0;
+  --color-pen-dark: #1e2e97;
+  --color-pen-soft: #e6e9fb;
+  --color-marker: #ffe666;
+  --color-danger: #b3261e;
+  --color-ok: #19744a;
 }
-.ProseMirror:focus { outline: none; }
-.prose h1 { font-size: 1.75rem; font-weight: 700; color: #1e293b; margin: 1rem 0 0.5rem; }
-.prose h2 { font-size: 1.35rem; font-weight: 600; color: #1e293b; margin: 0.75rem 0 0.5rem; }
-.prose code { background: #f1f5f9; padding: 2px 6px; border-radius: 4px; font-size: 0.85em; color: #6366f1; }
-.prose pre { background: #1e293b; color: #e2e8f0; padding: 1rem; border-radius: 8px; overflow-x: auto; }
-.prose mark { background: #fef08a; padding: 1px 2px; border-radius: 2px; }
-.prose ul { list-style: disc; padding-left: 1.5rem; }
-.prose ol { list-style: decimal; padding-left: 1.5rem; }
-.prose li { margin: 0.25rem 0; }
-.prose blockquote { border-left: 3px solid #6366f1; padding-left: 1rem; color: #64748b; font-style: italic; }
+
+@layer base {
+  body { @apply bg-paper font-sans text-ink antialiased; }
+  button, select, summary { cursor: pointer; }
+  button:disabled { cursor: not-allowed; }
+  :focus-visible { outline: 2px solid var(--color-pen); outline-offset: 2px; }
+  mark { background: var(--color-marker); color: inherit; border-radius: 2px; padding: 0 0.15em; box-decoration-break: clone; }
+}
+
+@layer components {
+  .btn { @apply inline-flex items-center justify-center gap-2 rounded-md bg-pen px-4 py-2.5 font-semibold text-white hover:bg-pen-dark disabled:opacity-50; }
+  .btn-plain { @apply inline-flex items-center justify-center gap-2 rounded-md border border-line bg-white px-4 py-2.5 font-semibold text-ink hover:border-pen hover:text-pen disabled:opacity-50; }
+  .btn-icon { @apply inline-flex size-10 shrink-0 items-center justify-center rounded-md text-muted hover:bg-pen-soft hover:text-pen; }
+  .field { @apply mt-1 block w-full rounded-md border border-[#8b92ad] bg-white px-3 py-2.5 text-base font-normal text-ink placeholder:text-[#767c96]; }
+  .panel { @apply rounded-lg border border-line bg-white; }
+}
+
+/* Note editor */
+.ProseMirror { outline: none; min-height: 50vh; }
+.ProseMirror p.is-editor-empty:first-child::before { content: attr(data-placeholder); float: left; height: 0; color: #767c96; pointer-events: none; }
+.ProseMirror > * + * { margin-top: 0.75rem; }
+.ProseMirror h1 { font-size: 1.6rem; font-weight: 700; }
+.ProseMirror h2 { font-size: 1.25rem; font-weight: 700; }
+.ProseMirror ul { list-style: disc; padding-left: 1.5rem; }
+.ProseMirror ol { list-style: decimal; padding-left: 1.5rem; }
+.ProseMirror code { background: var(--color-pen-soft); border-radius: 4px; padding: 0.1em 0.35em; font-size: 0.9em; }
+.ProseMirror pre { background: var(--color-ink); color: #fff; border-radius: 8px; padding: 1rem; overflow-x: auto; }
+.ProseMirror pre code { background: none; padding: 0; }
+.ProseMirror blockquote { border-left: 3px solid var(--color-pen); padding-left: 1rem; color: var(--color-muted); }
